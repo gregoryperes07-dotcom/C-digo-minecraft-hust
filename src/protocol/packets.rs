@@ -329,6 +329,50 @@ impl StatusResponsePacket {
     }
 }
 
+/// Empty serverbound acknowledgement of LoginSuccess.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ClientLoginAcknowledgedPacket;
+impl ClientLoginAcknowledgedPacket {
+    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+    }
+}
+
+/// Empty serverbound acknowledgement that configuration is complete.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ClientFinishConfigurationPacket;
+impl ClientFinishConfigurationPacket {
+    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+    }
+}
+
+/// Empty clientbound packet ending the configuration phase.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FinishConfigurationPacket;
+impl FinishConfigurationPacket {
+    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+    }
+}
+
+/// Clientbound login disconnect packet containing a JSON text component.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoginDisconnectPacket { pub json_component: String }
+impl LoginDisconnectPacket {
+    pub fn encode(&self) -> Result<Vec<u8>, PacketCodecError> {
+        let mut b=PacketBuffer::new(); b.try_write_string(&self.json_component)?; Ok(b.as_bytes().to_vec())
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        let mut b=PacketBuffer::from_bytes(bytes.to_vec());
+        let json_component=b.read_string(32767)?;
+        finish(&b,Self{json_component})
+    }
+}
+
 /// Eight-byte ping payload used by status and play ping packets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PingPacket {
@@ -414,6 +458,20 @@ mod tests {
             packet
         );
     }
+    #[test]
+    fn login_and_configuration_empty_packets_reject_payload_bytes() {
+        assert_eq!(ClientLoginAcknowledgedPacket::decode(&[]), Ok(ClientLoginAcknowledgedPacket));
+        assert_eq!(ClientFinishConfigurationPacket::decode(&[]), Ok(ClientFinishConfigurationPacket));
+        assert_eq!(FinishConfigurationPacket::decode(&[]), Ok(FinishConfigurationPacket));
+        assert_eq!(ClientLoginAcknowledgedPacket::decode(&[0]), Err(PacketCodecError::TrailingBytes));
+    }
+
+    #[test]
+    fn login_disconnect_component_round_trips() {
+        let packet=LoginDisconnectPacket{json_component:r#"{"text":"Login denied"}"#.into()};
+        assert_eq!(LoginDisconnectPacket::decode(&packet.encode().unwrap()).unwrap(),packet);
+    }
+
     #[test]
     fn rejects_trailing_data_invalid_options_and_too_many_properties() {
         let mut empty = ClientOptionsAppliedPacket.encode();
