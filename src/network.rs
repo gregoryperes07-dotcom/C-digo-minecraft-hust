@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// The protocol phase of a connected client.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ConnectionState {
     /// Before the handshake intent is known.
     Handshake,
@@ -15,6 +15,8 @@ pub enum ConnectionState {
     Configuration,
     /// Normal in-game packet phase.
     Play,
+    /// Connection has been closed and must not process more packets.
+    Closed,
 }
 
 /// Errors returned by packet-buffer operations.
@@ -188,6 +190,9 @@ impl PacketBuffer {
         let mut result = 0u32;
         for shift in (0..=28).step_by(7) {
             let byte = *self.bytes.get(cursor).ok_or(ProtocolError::UnexpectedEof)?;
+            if shift == 28 && (byte & 0xf0) != 0 {
+                return Err(ProtocolError::VarIntTooLong);
+            }
             cursor += 1;
             result |= ((byte & 0x7f) as u32) << shift;
             if (byte & 0x80) == 0 {
@@ -217,6 +222,9 @@ impl PacketBuffer {
         let mut result = 0_u64;
         for shift in (0..=63).step_by(7) {
             let byte = *self.bytes.get(cursor).ok_or(ProtocolError::UnexpectedEof)?;
+            if shift == 63 && (byte & 0xfe) != 0 {
+                return Err(ProtocolError::VarIntTooLong);
+            }
             cursor += 1;
             result |= ((byte & 0x7f) as u64) << shift;
             if (byte & 0x80) == 0 {
@@ -244,12 +252,10 @@ impl PacketBuffer {
                 maximum: maximum_bytes,
             });
         }
-        let end = self.read_index.checked_add(length as usize).ok_or(
-            ProtocolError::LengthOutOfRange {
-                length,
-                maximum: maximum_bytes,
-            },
-        )?;
+        let Some(end) = self.read_index.checked_add(length as usize) else {
+            self.read_index = start;
+            return Err(ProtocolError::LengthOutOfRange { length, maximum: maximum_bytes });
+        };
         let Some(bytes) = self.bytes.get(self.read_index..end) else {
             self.read_index = start;
             return Err(ProtocolError::UnexpectedEof);
@@ -327,6 +333,16 @@ mod tests {
             Err(ProtocolError::LengthOutOfRange { .. })
         ));
         assert_eq!(too_long.read_index(), 0);
+    }
+
+    #[test]
+    fn rejects_varint_overflow_bits_without_consuming_input() {
+        let mut int = PacketBuffer::from_bytes(vec![0xff, 0xff, 0xff, 0xff, 0x10]);
+        assert_eq!(int.read_varint(), Err(ProtocolError::VarIntTooLong));
+        assert_eq!(int.read_index(), 0);
+        let mut long = PacketBuffer::from_bytes(vec![0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x02]);
+        assert_eq!(long.read_varlong(), Err(ProtocolError::VarIntTooLong));
+        assert_eq!(long.read_index(), 0);
     }
 
     #[test]
