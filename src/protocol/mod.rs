@@ -4,6 +4,7 @@
 //! model; individual field-level API documentation is tracked with each codec.
 #![allow(missing_docs)]
 pub mod compression;
+pub mod configuration;
 pub mod connection;
 pub mod crypto;
 pub mod frame;
@@ -12,6 +13,11 @@ pub mod registry;
 pub mod transport;
 mod vanilla_registry;
 pub use compression::{CompressionConfig, CompressionError};
+pub use configuration::{
+    ClientSelectKnownPacksPacket, KnownPackEntry, KnownPacksPacket, RegistryDataEntry,
+    RegistryDataPacket, RegistryTag, RegistryTags, SelectKnownPacksPacket, TagsPacket,
+    UpdateEnabledFeaturesPacket,
+};
 pub use connection::{ConnectionMachine, Handshake, HandshakeIntent, StateError};
 pub use crypto::{
     derive_session_keys, x25519_public_key_from_x509, Aes128Cfb8, CryptoError, SessionKeys,

@@ -29,7 +29,7 @@ as the first parity baseline.
 - Online login: X25519/HKDF/HMAC exchange, signature verification before Mojang `hasJoined`, bounded HTTPS response handling, strict profile validation, and post-ack AES-128-CFB8 activation.
 - Offline login is available only when explicitly enabled; it accepts client-provided offline identity and does not verify account ownership.
 - Thread-safe player-session registry with case-insensitive name and UUID uniqueness, atomic capacity checks, and automatic cleanup when the connection closes.
-- TCP accept loop with connection caps, socket timeouts, status response, ping/pong, and login success followed by an explicit configuration-phase disconnect until world bootstrap is ported.
+- Configuration negotiation: sends the server brand, the vanilla feature flag and the 26.4.1 core known-pack request; parses and validates the client's response before reporting the missing registry snapshot.
 - CI workflow for formatting, unit/integration tests, and Clippy.
 
 ## Run
@@ -50,10 +50,11 @@ provided as the first argument. Authentication defaults to **online mode**.
 Use `--offline` only on a private/trusted network; offline names/UUIDs are not
 proof of account ownership. `--online` explicitly restores online mode.
 
-The server completes the login authentication exchange and sends LoginSuccess.
-It then disconnects during configuration until vanilla registry data, a
-spawning instance, and the play-state systems are implemented. It is not yet a
-playable server.
+The server completes login, negotiates known packs and enabled features, then
+ disconnects with an explicit message because the complete 26.4.1 vanilla
+registry snapshot, tags, spawning instance, and play-state systems are still
+missing. Registry and tag packet codecs are implemented, but no synthetic
+catalog is sent. It is not yet a playable server.
 
 ## Porting plan
 

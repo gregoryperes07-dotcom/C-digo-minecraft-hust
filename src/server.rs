@@ -26,9 +26,10 @@ use crate::protocol::FrameIo;
 use crate::protocol::{
     derive_session_keys, ApplyOptionsPacket, ClientEncryptionResponsePacket,
     ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
-    ConfigurationDisconnectPacket, ConnectionOptions, EncryptionRequestPacket, Handshake,
-    HandshakeIntent, LoginDisconnectPacket, LoginSuccessPacket, PingPacket, ProtocolConnection,
-    ProtocolRole, StatusResponsePacket, TransportError, X25519KeyPair,
+    ClientSelectKnownPacksPacket, ConfigurationDisconnectPacket, ConnectionOptions,
+    EncryptionRequestPacket, Handshake, HandshakeIntent, KnownPackEntry, LoginDisconnectPacket,
+    LoginSuccessPacket, PingPacket, ProtocolConnection, ProtocolRole, SelectKnownPacksPacket,
+    StatusResponsePacket, TransportError, UpdateEnabledFeaturesPacket, X25519KeyPair,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
@@ -236,6 +237,7 @@ enum LoginPhase {
         keys: Box<crate::protocol::SessionKeys>,
     },
     AwaitingConfiguration,
+    AwaitingKnownPacks,
     Closed,
 }
 
@@ -483,10 +485,19 @@ fn handle_connection(
                     if !matches!(&phase, LoginPhase::AwaitingConfiguration) {
                         return invalid_data("login acknowledgement arrived before LoginSuccess");
                     }
+                    send_configuration_start(&mut connection, stream)?;
+                    phase = LoginPhase::AwaitingKnownPacks;
+                }
+                "ClientSelectKnownPacksPacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingKnownPacks) {
+                        return invalid_data("known-pack response arrived before the server request");
+                    }
+                    let _known_packs = ClientSelectKnownPacksPacket::decode(&packet.body)
+                        .map_err(codec_io_error)?;
                     send_configuration_disconnect(
                         &mut connection,
                         stream,
-                        "Authentication succeeded, but registry and world configuration are not implemented yet.",
+                        "The configuration negotiation succeeded, but the 26.4.1 vanilla registry snapshot is not bundled yet.",
                     )?;
                     let _ = stream.shutdown(std::net::Shutdown::Write);
                     return Ok(());
@@ -497,6 +508,35 @@ fn handle_connection(
             }
         }
     }
+}
+
+fn send_configuration_start(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    // PluginMessage brand payload: channel string followed by a VarInt byte array.
+    let mut brand = PacketBuffer::new();
+    brand.try_write_string("minecraft:brand").map_err(codec_io_error)?;
+    brand.write_byte_array(b"Minestom-RS").map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "PluginMessagePacket", brand.as_bytes())?;
+
+    let features = UpdateEnabledFeaturesPacket {
+        features: vec!["minecraft:vanilla".to_owned()],
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "UpdateEnabledFeaturesPacket", &features)?;
+
+    let known_packs = SelectKnownPacksPacket {
+        entries: vec![KnownPackEntry {
+            namespace: "minecraft".to_owned(),
+            id: "core".to_owned(),
+            version: MINECRAFT_VERSION.to_owned(),
+        }],
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "SelectKnownPacksPacket", &known_packs)
 }
 
 fn register_session(
@@ -799,11 +839,37 @@ mod tests {
         assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
 
         send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
+
+        let (brand_id, body) = read_packet(&mut client).expect("read brand plugin message");
+        assert_eq!(brand_id, 1);
+        let mut brand = PacketBuffer::from_bytes(body);
+        assert_eq!(brand.read_string(64).unwrap(), "minecraft:brand");
+        assert_eq!(brand.read_byte_array(64).unwrap().as_slice(), b"Minestom-RS");
+        assert_eq!(brand.remaining(), 0);
+
+        let (features_id, body) = read_packet(&mut client).expect("read enabled features");
+        assert_eq!(features_id, 13);
+        let features = UpdateEnabledFeaturesPacket::decode(&body).unwrap();
+        assert_eq!(features.features, vec!["minecraft:vanilla"]);
+
+        let (packs_id, body) = read_packet(&mut client).expect("read known packs request");
+        assert_eq!(packs_id, 15);
+        let packs = SelectKnownPacksPacket::decode(&body).unwrap();
+        assert_eq!(packs.entries, vec![KnownPackEntry {
+            namespace: "minecraft".to_owned(),
+            id: "core".to_owned(),
+            version: MINECRAFT_VERSION.to_owned(),
+        }]);
+
+        let response = ClientSelectKnownPacksPacket { entries: packs.entries }
+            .encode().expect("encode known packs response");
+        send_packet(&mut client, 7, &response).expect("send known packs response");
+
         let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
         assert_eq!(disconnect_id, 2);
         let disconnect =
             ConfigurationDisconnectPacket::decode(&body).expect("decode configuration component");
-        assert!(disconnect.text.contains("registry and world configuration"));
+        assert!(disconnect.text.contains("registry snapshot is not bundled"));
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
     }

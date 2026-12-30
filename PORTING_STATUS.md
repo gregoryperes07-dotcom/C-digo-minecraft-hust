@@ -18,11 +18,11 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Connection state | Foundation | Handshake parsing, status/login/transfer intent, connection properties, and validated Login → Configuration → Play transitions. Full login handlers and packet dispatch remain unported. |
 | Cryptography / authentication | Integrated login foundation | Server performs 26.4 X25519/HKDF/HMAC exchange, verifies client signature before Mojang `hasJoined`, validates returned profile, sends ApplyOptions, activates AES-128-CFB8 after ClientOptionsApplied, and sends LoginSuccess. Online mode is the default; offline mode is opt-in. |
 | Player sessions | Integrated login foundation | Successful identities are atomically registered before LoginSuccess, with name/UUID uniqueness and max-player enforcement. An RAII connection guard removes the session when the socket handler exits. Players are not yet promoted into a playable world. |
-| TCP server | Integrated status/login | The listener handles status/ping, online/offline login, key exchange, session verification, encryption activation, LoginSuccess, and session cleanup. It deliberately sends a configuration disconnect because registry transfer, spawning instances, and play packets are not implemented. |
+| TCP server | Integrated status/login/config negotiation | The listener handles status/ping, online/offline login, key exchange, session verification, encryption activation, LoginSuccess, brand/features/known-pack negotiation, and session cleanup. It deliberately stops after known-pack negotiation because the vanilla registry snapshot and world bootstrap are not yet bundled. |
 | World / instance | Bootstrap only | Block-to-chunk/section/region addressing only. No chunks, block palettes, lighting, generators, instances, or Anvil persistence. |
 | Entity, event, command | Not started | Full APIs and behavior remain. |
 | Item, inventory, recipe, loot | Not started | Full gameplay behavior remains. |
-| Registry, codec, game data, tag | Not started | Generated registries, data codecs, NBT, and data tables remain. |
+| Configuration packet codecs | Partial | Known-pack request/response, enabled features, registry-data NBT envelopes, and registry tags have bounded codecs and tests. The actual 26.4.1 vanilla registry contents, entry order, and tag catalog are not bundled yet. |
 | Threading, timer, snapshot | Not started | Scheduler, tick loop, concurrency model, and snapshots remain. |
 | Tests and benchmarks | Partial | Rust unit/integration tests and GitHub Actions CI are present; upstream parity and Minecraft-client compatibility suites remain. |
 
