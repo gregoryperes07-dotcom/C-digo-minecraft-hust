@@ -1,0 +1,4 @@
+Minestom-RS is an independent Rust reimplementation effort based on the public Minestom project.
+Upstream project: https://github.com/Minestom/Minestom
+The supplied Minestom source archive states that Minestom is licensed under the Apache License, Version 2.0.
+This repository is an incomplete port and is not affiliated with or endorsed by the Minestom contributors or Mojang.
