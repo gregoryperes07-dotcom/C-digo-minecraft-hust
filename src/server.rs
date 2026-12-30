@@ -15,14 +15,14 @@ use std::time::Duration;
 
 use rand_core::{OsRng, RngCore};
 
-#[cfg(test)]
-use crate::network::PacketBuffer;
-#[cfg(test)]
-use crate::protocol::FrameIo;
 use crate::auth::{
     authenticate_online, AuthError, AuthenticatedProfile, MojangSessionServer, PlayerRegistry,
     SessionVerifier,
 };
+#[cfg(test)]
+use crate::network::PacketBuffer;
+#[cfg(test)]
+use crate::protocol::FrameIo;
 use crate::protocol::{
     derive_session_keys, ApplyOptionsPacket, ClientEncryptionResponsePacket,
     ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
@@ -335,14 +335,10 @@ fn handle_connection(
                         return Ok(());
                     }
 
-                    let login = ClientLoginStartPacket::decode(&packet.body)
-                        .map_err(codec_io_error)?;
+                    let login =
+                        ClientLoginStartPacket::decode(&packet.body).map_err(codec_io_error)?;
                     if crate::auth::validate_username(&login.username).is_err() {
-                        send_login_disconnect(
-                            &mut connection,
-                            stream,
-                            "Invalid player name.",
-                        )?;
+                        send_login_disconnect(&mut connection, stream, "Invalid player name.")?;
                         return Ok(());
                     }
 
@@ -368,11 +364,9 @@ fn handle_connection(
                             salt,
                         };
                     } else {
-                        let profile = AuthenticatedProfile::offline(
-                            login.username,
-                            login.profile_id,
-                        )
-                        .map_err(auth_io_error)?;
+                        let profile =
+                            AuthenticatedProfile::offline(login.username, login.profile_id)
+                                .map_err(auth_io_error)?;
                         let guard = match register_session(&runtime.sessions, &profile) {
                             Ok(guard) => guard,
                             Err(message) => {
@@ -456,7 +450,9 @@ fn handle_connection(
                         LoginPhase::AwaitingOptionsApplied { profile, keys } => (profile, keys),
                         other => {
                             phase = other;
-                            return invalid_data("client applied options before they were requested");
+                            return invalid_data(
+                                "client applied options before they were requested",
+                            );
                         }
                     };
 
@@ -479,8 +475,7 @@ fn handle_connection(
                     phase = LoginPhase::AwaitingConfiguration;
                 }
                 "ClientLoginAcknowledgedPacket" => {
-                    ClientLoginAcknowledgedPacket::decode(&packet.body)
-                        .map_err(codec_io_error)?;
+                    ClientLoginAcknowledgedPacket::decode(&packet.body).map_err(codec_io_error)?;
                     if !matches!(&phase, LoginPhase::AwaitingConfiguration) {
                         return invalid_data("login acknowledgement arrived before LoginSuccess");
                     }
@@ -674,7 +669,11 @@ mod tests {
         }
     }
 
-    fn runtime(online_mode: bool, key_pair: Arc<X25519KeyPair>, verifier: Arc<MockVerifier>) -> ServerRuntime {
+    fn runtime(
+        online_mode: bool,
+        key_pair: Arc<X25519KeyPair>,
+        verifier: Arc<MockVerifier>,
+    ) -> ServerRuntime {
         ServerRuntime {
             online_mode,
             server_key_pair: key_pair,
@@ -698,7 +697,10 @@ mod tests {
         Ok((packet_id, body))
     }
 
-    fn start_server(config: ServerConfig, runtime: ServerRuntime) -> (SocketAddr, thread::JoinHandle<()>) {
+    fn start_server(
+        config: ServerConfig,
+        runtime: ServerRuntime,
+    ) -> (SocketAddr, thread::JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test listener");
         let address = listener.local_addr().expect("listener address");
         let worker = thread::spawn(move || {
@@ -740,7 +742,9 @@ mod tests {
         let (address, worker) = start_server(config, runtime);
 
         let mut client = TcpStream::connect(address).expect("connect test client");
-        client.set_read_timeout(Some(TEST_TIMEOUT)).expect("set timeout");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
         send_handshake(&mut client, 1);
         send_packet(&mut client, 0, &[]).expect("send status request");
 
@@ -774,7 +778,9 @@ mod tests {
         let (address, worker) = start_server(config, runtime);
 
         let mut client = TcpStream::connect(address).expect("connect test client");
-        client.set_read_timeout(Some(TEST_TIMEOUT)).expect("set timeout");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
         send_handshake(&mut client, 2);
         send_packet(&mut client, 0, &login_start("LocalPlayer", [0x44; 16]))
             .expect("send login start");
@@ -792,7 +798,9 @@ mod tests {
         let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
         assert_eq!(disconnect_id, 2);
         let disconnect = LoginDisconnectPacket::decode(&body).expect("decode disconnect component");
-        assert!(disconnect.json_component.contains("registry and world configuration"));
+        assert!(disconnect
+            .json_component
+            .contains("registry and world configuration"));
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
     }
@@ -812,7 +820,9 @@ mod tests {
         let (address, worker) = start_server(config, runtime);
 
         let mut client = TcpStream::connect(address).expect("connect test client");
-        client.set_read_timeout(Some(TEST_TIMEOUT)).expect("set timeout");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
         send_handshake(&mut client, 2);
         send_packet(&mut client, 0, &login_start("OnlinePlayer", [0; 16]))
             .expect("send login start");
@@ -835,7 +845,9 @@ mod tests {
         let (disconnect_id, body) = read_packet(&mut client).expect("read auth disconnect");
         assert_eq!(disconnect_id, 0);
         let disconnect = LoginDisconnectPacket::decode(&body).expect("decode login disconnect");
-        assert!(disconnect.json_component.contains("Encryption key exchange failed"));
+        assert!(disconnect
+            .json_component
+            .contains("Encryption key exchange failed"));
         assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
@@ -861,7 +873,9 @@ mod tests {
         let (address, worker) = start_server(config, runtime);
 
         let mut client = TcpStream::connect(address).expect("connect test client");
-        client.set_read_timeout(Some(TEST_TIMEOUT)).expect("set timeout");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
         send_handshake(&mut client, 2);
         send_packet(&mut client, 0, &login_start("OnlinePlayer", [0; 16]))
             .expect("send login start");
@@ -898,7 +912,10 @@ mod tests {
         let count = client
             .read(&mut encrypted_login_success)
             .expect("read encrypted login success");
-        assert!(count > 0, "server must send encrypted LoginSuccess after options ack");
+        assert!(
+            count > 0,
+            "server must send encrypted LoginSuccess after options ack"
+        );
         assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
         assert_eq!(sessions.len(), Ok(1));
 
