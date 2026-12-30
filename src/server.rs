@@ -198,7 +198,8 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                     stream.flush()?;
                 }
                 "ClientPingRequestPacket" => {
-                    let ping = PingPacket::decode(&packet.body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                    let ping = PingPacket::decode(&packet.body)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                     let frame = connection
                         .encode_packet("PingResponsePacket", &ping.encode())
                         .map_err(transport_io_error)?;
