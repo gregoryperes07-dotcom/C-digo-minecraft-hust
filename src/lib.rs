@@ -1,8 +1,7 @@
 //! Minestom-RS: an incremental Rust reimplementation of the Minestom server framework.
 //!
-//! This is not Mojang's closed-source Minecraft client/server implementation. The
-//! code is a clean Rust port of public Minestom behavior, validated against the
-//! supplied upstream source archive where parity tests are available.
+//! This is not Mojang's closed-source Minecraft client/server implementation.
+//! It is an independent Rust implementation of public Minestom behavior.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -13,6 +12,8 @@ pub mod coord_conversion;
 pub mod coordinate;
 /// Minecraft protocol states and packet serialization primitives.
 pub mod network;
+/// Packet transport, framing, compression, encryption and state registries.
+pub mod protocol;
 /// Basic TCP server and protocol status/ping implementation.
 pub mod server;
 /// World/chunk addressing primitives.
