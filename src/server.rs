@@ -294,7 +294,9 @@ fn handle_connection(
                     | LoginPhase::AwaitingOptionsApplied { .. }
             ) && packet.body.len() > DEFAULT_MAX_PRE_AUTH_PACKET_SIZE
             {
-                return invalid_data("pre-authentication packet exceeds the 8192-byte safety limit");
+                return invalid_data(
+                    "pre-authentication packet exceeds the 8192-byte safety limit",
+                );
             }
 
             match packet.descriptor.name.as_str() {
