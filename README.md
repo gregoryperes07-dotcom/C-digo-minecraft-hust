@@ -21,7 +21,7 @@ as the first parity baseline.
 - Coordinate primitives, negative-coordinate chunk/region addressing, and view-angle normalization.
 - Minestom-compatible packed chunk/region/section indices and coordinate hashing.
 - Checked packet buffer primitives: VarInt/VarLong with overflow rejection, big-endian numbers, UTF-8 strings, and bounds checks.
-- Bounded TCP framing for fragmented/coalesced reads, strict frame validation, and stream helpers.
+- Integrated client/server protocol pipeline: independent inbound/outbound state machines, bounded TCP framing for fragmented/coalesced reads, strict frame validation, and stream helpers.
 - Minecraft zlib compression envelope with threshold enforcement and decompression-size limits.
 - Complete 264-entry state/direction-aware packet ID registry from Minestom 26.4.1 and packet-driven handshake/login/configuration/play state machine.
 - Complete 264-entry vanilla packet ID table, typed core login/status codecs, and the 26.4 X25519/HKDF/HMAC/AES-128-CFB8 session-key derivation primitives.
