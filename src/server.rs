@@ -626,7 +626,7 @@ fn send_configuration_start(
     }
     .encode()
     .map_err(codec_io_error)?;
-    write_named_packet(connection, stream, "UpdateEnabledFeaturesPacket", &features)?;
+    write_named_packet(connection, stream, "UpdateEnabledFeaturesPacket", &features)
 }
 fn send_configuration_payloads(
     connection: &mut ProtocolConnection,
