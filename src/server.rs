@@ -151,7 +151,7 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
     }
 
     let _client_protocol = handshake.read_varint().map_err(protocol_io_error)?;
-    let _server_address = handshake.read_string(32_767).map_err(protocol_io_error)?;
+    let _server_address = handshake.read_string(1024).map_err(protocol_io_error)?;
     let _server_port = handshake.read_u16().map_err(protocol_io_error)?;
     let intent = handshake.read_varint().map_err(protocol_io_error)?;
     if handshake.remaining() != 0 {
@@ -267,6 +267,9 @@ fn read_stream_varint(stream: &mut TcpStream) -> io::Result<i32> {
     for shift in (0..=28).step_by(7) {
         let mut byte = [0_u8; 1];
         stream.read_exact(&mut byte)?;
+        if shift == 28 && (byte[0] & 0xf0) != 0 {
+            return invalid_data("VarInt frame length overflows 32 bits");
+        }
         result |= ((byte[0] & 0x7f) as u32) << shift;
         if (byte[0] & 0x80) == 0 {
             return Ok(result as i32);
