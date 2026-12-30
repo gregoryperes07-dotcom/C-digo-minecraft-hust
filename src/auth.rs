@@ -257,8 +257,8 @@ impl SessionVerifier for MojangSessionServer {
                 if body.len() as u64 > MAX_SESSION_RESPONSE_BYTES {
                     return Err(AuthError::InvalidProfile);
                 }
-                let profile: MojangJoinedProfile = serde_json::from_slice(&body)
-                    .map_err(|_| AuthError::InvalidProfile)?;
+                let profile: MojangJoinedProfile =
+                    serde_json::from_slice(&body).map_err(|_| AuthError::InvalidProfile)?;
                 profile_from_response(username, profile)
             }
             StatusCode::NO_CONTENT => Err(AuthError::Unauthenticated),
@@ -399,14 +399,14 @@ impl PlayerRegistry {
     }
 
     /// Atomically registers a profile, rejecting duplicate identities and overflow.
-    pub fn register(
-        &self,
-        profile: AuthenticatedProfile,
-    ) -> Result<Arc<PlayerSession>, AuthError> {
+    pub fn register(&self, profile: AuthenticatedProfile) -> Result<Arc<PlayerSession>, AuthError> {
         validate_profile(&profile, None)?;
 
         let normalized_name = profile.name.to_ascii_lowercase();
-        let mut state = self.state.write().map_err(|_| AuthError::RegistryPoisoned)?;
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| AuthError::RegistryPoisoned)?;
         if state.by_uuid.contains_key(&profile.uuid) {
             return Err(AuthError::DuplicateUuid);
         }
@@ -421,17 +421,19 @@ impl PlayerRegistry {
             profile,
             connected_at: Instant::now(),
         });
-        state.by_name.insert(
-            normalized_name,
-            session.profile.uuid,
-        );
-        state.by_uuid.insert(session.profile.uuid, Arc::clone(&session));
+        state.by_name.insert(normalized_name, session.profile.uuid);
+        state
+            .by_uuid
+            .insert(session.profile.uuid, Arc::clone(&session));
         Ok(session)
     }
 
     /// Removes a session by UUID and returns the removed session, if present.
     pub fn remove(&self, uuid: &[u8; 16]) -> Result<Option<Arc<PlayerSession>>, AuthError> {
-        let mut state = self.state.write().map_err(|_| AuthError::RegistryPoisoned)?;
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| AuthError::RegistryPoisoned)?;
         let Some(session) = state.by_uuid.remove(uuid) else {
             return Ok(None);
         };
@@ -442,19 +444,13 @@ impl PlayerRegistry {
     }
 
     /// Looks up a session by UUID.
-    pub fn get_by_uuid(
-        &self,
-        uuid: &[u8; 16],
-    ) -> Result<Option<Arc<PlayerSession>>, AuthError> {
+    pub fn get_by_uuid(&self, uuid: &[u8; 16]) -> Result<Option<Arc<PlayerSession>>, AuthError> {
         let state = self.state.read().map_err(|_| AuthError::RegistryPoisoned)?;
         Ok(state.by_uuid.get(uuid).cloned())
     }
 
     /// Looks up a session by case-insensitive player name.
-    pub fn get_by_username(
-        &self,
-        username: &str,
-    ) -> Result<Option<Arc<PlayerSession>>, AuthError> {
+    pub fn get_by_username(&self, username: &str) -> Result<Option<Arc<PlayerSession>>, AuthError> {
         validate_username(username)?;
         let state = self.state.read().map_err(|_| AuthError::RegistryPoisoned)?;
         let Some(uuid) = state.by_name.get(&username.to_ascii_lowercase()) else {
@@ -522,9 +518,15 @@ mod tests {
             validate_username("12345678901234567"),
             Err(AuthError::InvalidUsername)
         );
-        assert_eq!(validate_username("has space"), Err(AuthError::InvalidUsername));
+        assert_eq!(
+            validate_username("has space"),
+            Err(AuthError::InvalidUsername)
+        );
         assert_eq!(validate_username("é"), Err(AuthError::InvalidUsername));
-        assert_eq!(validate_username("line\nbreak"), Err(AuthError::InvalidUsername));
+        assert_eq!(
+            validate_username("line\nbreak"),
+            Err(AuthError::InvalidUsername)
+        );
     }
 
     #[test]
@@ -535,11 +537,17 @@ mod tests {
             parse_profile_uuid(compact).unwrap(),
             parse_profile_uuid(dashed).unwrap()
         );
-        assert_eq!(parse_profile_uuid(compact).unwrap(), [
-            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
-            0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
-        ]);
-        assert_eq!(parse_profile_uuid("not-a-uuid"), Err(AuthError::InvalidProfile));
+        assert_eq!(
+            parse_profile_uuid(compact).unwrap(),
+            [
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+                0xee, 0xff,
+            ]
+        );
+        assert_eq!(
+            parse_profile_uuid("not-a-uuid"),
+            Err(AuthError::InvalidProfile)
+        );
     }
 
     #[test]
@@ -573,11 +581,19 @@ mod tests {
             AuthError::ServerFull
         );
         assert_eq!(
-            registry.get_by_username("ALEX").unwrap().unwrap().profile().name,
+            registry
+                .get_by_username("ALEX")
+                .unwrap()
+                .unwrap()
+                .profile()
+                .name,
             "Alex"
         );
         assert_eq!(registry.len(), Ok(2));
-        assert_eq!(registry.remove(&[1; 16]).unwrap().unwrap().profile().name, "Alex");
+        assert_eq!(
+            registry.remove(&[1; 16]).unwrap().unwrap().profile().name,
+            "Alex"
+        );
         assert_eq!(registry.len(), Ok(1));
         assert!(registry.get_by_uuid(&[1; 16]).unwrap().is_none());
     }
@@ -632,14 +648,8 @@ mod tests {
         );
         assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
 
-        let authenticated = authenticate_online(
-            &verifier,
-            "Player",
-            &keys,
-            &keys.signature,
-            None,
-        )
-        .unwrap();
+        let authenticated =
+            authenticate_online(&verifier, "Player", &keys, &keys.signature, None).unwrap();
         assert_eq!(authenticated.name, "Player");
         assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
     }
@@ -663,13 +673,7 @@ mod tests {
             profile: profile(8, "Impostor"),
         };
         assert_eq!(
-            authenticate_online(
-                &verifier,
-                "Player",
-                &keys,
-                &keys.signature,
-                None
-            ),
+            authenticate_online(&verifier, "Player", &keys, &keys.signature, None),
             Err(AuthError::InvalidProfile)
         );
     }
