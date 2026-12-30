@@ -236,9 +236,23 @@ impl PacketBuffer {
     }
 
     /// Writes a UTF-8 string preceded by a VarInt byte length.
+    ///
+    /// Panics only if the encoded byte length cannot be represented by a protocol VarInt.
     pub fn write_string(&mut self, value: &str) {
+        self.try_write_string(value).expect("string length must fit a positive protocol VarInt");
+    }
+
+    /// Writes a UTF-8 string, returning an error instead of panicking for unrepresentable lengths.
+    pub fn try_write_string(&mut self, value: &str) -> Result<(), ProtocolError> {
+        if value.len() > i32::MAX as usize {
+            return Err(ProtocolError::LengthOutOfRange {
+                length: i32::MAX,
+                maximum: i32::MAX as usize,
+            });
+        }
         self.write_varint(value.len() as i32);
         self.bytes.extend_from_slice(value.as_bytes());
+        Ok(())
     }
 
     /// Reads a UTF-8 string with a caller-supplied maximum encoded byte length.
@@ -348,6 +362,13 @@ mod tests {
         ]);
         assert_eq!(long.read_varlong(), Err(ProtocolError::VarIntTooLong));
         assert_eq!(long.read_index(), 0);
+    }
+
+    #[test]
+    fn invalid_utf8_string_does_not_consume_input() {
+        let mut buffer = PacketBuffer::from_bytes(vec![2, 0xff, 0xff]);
+        assert_eq!(buffer.read_string(8), Err(ProtocolError::InvalidUtf8));
+        assert_eq!(buffer.read_index(), 0);
     }
 
     #[test]
