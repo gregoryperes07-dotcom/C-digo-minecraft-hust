@@ -325,7 +325,7 @@ mod tests {
             .encode_packet("ClientHandshakePacket", &handshake)
             .unwrap();
         server.feed(&frame).unwrap();
-        let packet = server.next_packet().unwrap().unwrap();
+        let _packet = server.next_packet().unwrap().unwrap();
         assert_eq!(server.state(), ConnectionState::Status);
         assert_eq!(client.state(), ConnectionState::Status);
 
