@@ -7,7 +7,7 @@
 //! and a playable instance are available.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -26,9 +26,9 @@ use crate::protocol::FrameIo;
 use crate::protocol::{
     derive_session_keys, ApplyOptionsPacket, ClientEncryptionResponsePacket,
     ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
-    ConnectionOptions, EncryptionRequestPacket, Handshake, HandshakeIntent, LoginDisconnectPacket,
-    LoginSuccessPacket, PingPacket, ProtocolConnection, ProtocolRole, StatusResponsePacket,
-    TransportError, X25519KeyPair,
+    ConfigurationDisconnectPacket, ConnectionOptions, EncryptionRequestPacket, Handshake,
+    HandshakeIntent, LoginDisconnectPacket, LoginSuccessPacket, PingPacket, ProtocolConnection,
+    ProtocolRole, StatusResponsePacket, TransportError, X25519KeyPair,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
@@ -450,8 +450,7 @@ fn handle_connection(
                     let previous = std::mem::replace(&mut phase, LoginPhase::Closed);
                     let (profile, keys) = match previous {
                         LoginPhase::AwaitingOptionsApplied { profile, keys } => (profile, keys),
-                        other => {
-                            phase = other;
+                        _ => {
                             return invalid_data(
                                 "client applied options before they were requested",
                             );
@@ -643,6 +642,7 @@ fn invalid_data<T>(message: &'static str) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::IpAddr;
     use crate::protocol::{
         derive_session_keys, ClientLoginStartPacket, EncryptionRequestPacket, LoginSuccessPacket,
     };
