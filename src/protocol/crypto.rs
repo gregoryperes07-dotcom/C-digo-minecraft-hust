@@ -8,6 +8,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 pub enum CryptoError {
     InvalidAesKey,
     InvalidSharedSecret,
+    InvalidX509PublicKey,
 }
 impl std::fmt::Display for CryptoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -29,6 +30,21 @@ impl X25519KeyPair {
     }
     pub fn public_key(&self) -> [u8; 32] {
         self.public.to_bytes()
+    }
+
+    /// Returns the standard X.509 SubjectPublicKeyInfo encoding used by Minestom 26.4 packets.
+    pub fn public_key_x509(&self) -> Vec<u8> {
+        const PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+        let mut encoded = Vec::with_capacity(44);
+        encoded.extend_from_slice(&PREFIX);
+        encoded.extend_from_slice(&self.public.to_bytes());
+        encoded
+    }
+
+    /// Parses an X.509 X25519 public key and derives the shared secret.
+    pub fn derive_shared_secret_x509(&self, encoded: &[u8]) -> Result<[u8; 32], CryptoError> {
+        let peer = x25519_public_key_from_x509(encoded)?;
+        self.derive_shared_secret(peer)
     }
     pub fn derive_shared_secret(&self, peer_public: [u8; 32]) -> Result<[u8; 32], CryptoError> {
         let shared = self.secret.diffie_hellman(&PublicKey::from(peer_public));
@@ -67,6 +83,18 @@ impl Aes128Cfb8 {
         }
     }
 }
+
+/// Parses the exact X.509 SubjectPublicKeyInfo representation used for X25519.
+pub fn x25519_public_key_from_x509(encoded: &[u8]) -> Result<[u8; 32], CryptoError> {
+    const PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+    if encoded.len() != 44 || encoded[..12] != PREFIX {
+        return Err(CryptoError::InvalidX509PublicKey);
+    }
+    let mut raw = [0_u8; 32];
+    raw.copy_from_slice(&encoded[12..]);
+    Ok(raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +107,16 @@ mod tests {
             b.derive_shared_secret(a.public_key()).unwrap()
         );
     }
+    #[test]
+    fn x25519_x509_encoding_round_trips_and_rejects_malformed_der() {
+        let alice = X25519KeyPair::generate();
+        let bob = X25519KeyPair::generate();
+        let encoded = bob.public_key_x509();
+        assert_eq!(x25519_public_key_from_x509(&encoded).unwrap(), bob.public_key());
+        assert_eq!(alice.derive_shared_secret_x509(&encoded).unwrap(), bob.derive_shared_secret(alice.public_key()).unwrap());
+        assert_eq!(x25519_public_key_from_x509(&encoded[..43]), Err(CryptoError::InvalidX509PublicKey));
+    }
+
     #[test]
     fn rejects_low_order_peer_key() {
         assert_eq!(
