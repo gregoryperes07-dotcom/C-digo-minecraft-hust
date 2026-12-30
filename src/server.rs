@@ -893,7 +893,9 @@ mod tests {
             server_key_pair: key_pair,
             session_verifier: verifier,
             sessions: Arc::new(PlayerRegistry::new(4)),
-            bootstrap: Arc::new(BootstrapAssets::load_embedded().expect("pinned bootstrap snapshot")),
+            bootstrap: Arc::new(
+                BootstrapAssets::load_embedded().expect("pinned bootstrap snapshot"),
+            ),
             next_entity_id: Arc::new(AtomicU32::new(1)),
         }
     }
@@ -1017,7 +1019,10 @@ mod tests {
         assert_eq!(brand_id, 1);
         let mut brand = PacketBuffer::from_bytes(body);
         assert_eq!(brand.read_string(64).unwrap(), "minecraft:brand");
-        assert_eq!(brand.read_byte_array(64).unwrap().as_slice(), b"Minestom-RS");
+        assert_eq!(
+            brand.read_byte_array(64).unwrap().as_slice(),
+            b"Minestom-RS"
+        );
         assert_eq!(brand.remaining(), 0);
 
         let (features_id, body) = read_packet(&mut client).expect("read enabled features");
@@ -1096,7 +1101,10 @@ mod tests {
         for _ in 0..49 {
             let (packet_id, body) = read_packet(&mut client).expect("read flat-world chunk");
             assert_eq!(packet_id, chunk_id);
-            assert!(body.len() > 8_000, "chunk packet contains section and lighting data");
+            assert!(
+                body.len() > 8_000,
+                "chunk packet contains section and lighting data"
+            );
             let mut chunk = PacketBuffer::from_bytes(body);
             let x = chunk.read_i32().unwrap();
             let z = chunk.read_i32().unwrap();
