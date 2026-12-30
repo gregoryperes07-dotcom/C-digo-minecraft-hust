@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crate::network::{PacketBuffer, ProtocolError};
+use crate::network::PacketBuffer;
 use crate::protocol::{
     FrameIo, Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket,
     ProtocolConnection, ProtocolRole, StatusResponsePacket, TransportError,
@@ -245,9 +245,6 @@ fn json_escape(value: &str) -> String {
     escaped
 }
 
-fn read_packet_id(packet: &mut PacketBuffer) -> io::Result<i32> {
-    packet.read_varint().map_err(protocol_io_error)
-}
 
 fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
     FrameIo::read(stream, maximum)
@@ -257,9 +254,6 @@ fn write_frame(stream: &mut TcpStream, packet: &[u8], maximum: usize) -> io::Res
     FrameIo::write(stream, packet, maximum)
 }
 
-fn protocol_io_error(error: ProtocolError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error)
-}
 
 fn invalid_data<T>(message: &'static str) -> io::Result<T> {
     Err(io::Error::new(io::ErrorKind::InvalidData, message))
