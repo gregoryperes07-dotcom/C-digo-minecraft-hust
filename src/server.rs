@@ -246,10 +246,12 @@ fn json_escape(value: &str) -> String {
     escaped
 }
 
+#[cfg(test)]
 fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
     FrameIo::read(stream, maximum)
 }
 
+#[cfg(test)]
 fn write_frame(stream: &mut TcpStream, packet: &[u8], maximum: usize) -> io::Result<()> {
     FrameIo::write(stream, packet, maximum)
 }
