@@ -124,6 +124,7 @@ impl ConnectionMachine {
                 | (ConnectionState::Login, ConnectionState::Configuration)
                 | (ConnectionState::Login, ConnectionState::Closed)
                 | (ConnectionState::Configuration, ConnectionState::Play)
+                | (ConnectionState::Play, ConnectionState::Configuration)
                 | (ConnectionState::Configuration, ConnectionState::Closed)
                 | (ConnectionState::Play, ConnectionState::Closed)
         );
@@ -136,6 +137,34 @@ impl ConnectionMachine {
         self.state = next;
         Ok(())
     }
+    /// Applies the state transition associated with an upstream client packet type.
+    pub fn apply_client_packet_state(&mut self, packet_name: &str) -> Result<(), StateError> {
+        let next = match (self.state, packet_name) {
+            (ConnectionState::Login, "ClientLoginAcknowledgedPacket") => Some(ConnectionState::Configuration),
+            (ConnectionState::Play, "ClientConfigurationAckPacket") => Some(ConnectionState::Configuration),
+            (ConnectionState::Configuration, "ClientFinishConfigurationPacket") => Some(ConnectionState::Play),
+            _ => None,
+        };
+        if let Some(next) = next {
+            self.transition(next)?;
+        }
+        Ok(())
+    }
+
+    /// Applies the state transition associated with an upstream server packet type.
+    pub fn apply_server_packet_state(&mut self, packet_name: &str) -> Result<(), StateError> {
+        let next = match (self.state, packet_name) {
+            (ConnectionState::Login, "LoginSuccessPacket") => Some(ConnectionState::Configuration),
+            (ConnectionState::Play, "StartConfigurationPacket") => Some(ConnectionState::Configuration),
+            (ConnectionState::Configuration, "FinishConfigurationPacket") => Some(ConnectionState::Play),
+            _ => None,
+        };
+        if let Some(next) = next {
+            self.transition(next)?;
+        }
+        Ok(())
+    }
+
     pub fn close(&mut self) {
         self.state = ConnectionState::Closed;
     }
@@ -171,6 +200,27 @@ mod tests {
             Err(StateError::TrailingHandshakeBytes)
         );
     }
+    #[test]
+    fn upstream_packet_types_drive_login_and_reconfiguration_transitions() {
+        let mut client = ConnectionMachine::new();
+        client.accept_handshake(&packet(2, "host")).unwrap();
+        client.apply_client_packet_state("ClientLoginAcknowledgedPacket").unwrap();
+        assert_eq!(client.state(), ConnectionState::Configuration);
+        client.apply_client_packet_state("ClientFinishConfigurationPacket").unwrap();
+        assert_eq!(client.state(), ConnectionState::Play);
+        client.apply_client_packet_state("ClientConfigurationAckPacket").unwrap();
+        assert_eq!(client.state(), ConnectionState::Configuration);
+
+        let mut server = ConnectionMachine::new();
+        server.accept_handshake(&packet(2, "host")).unwrap();
+        server.apply_server_packet_state("LoginSuccessPacket").unwrap();
+        assert_eq!(server.state(), ConnectionState::Configuration);
+        server.apply_server_packet_state("FinishConfigurationPacket").unwrap();
+        assert_eq!(server.state(), ConnectionState::Play);
+        server.apply_server_packet_state("StartConfigurationPacket").unwrap();
+        assert_eq!(server.state(), ConnectionState::Configuration);
+    }
+
     #[test]
     fn enforces_state_machine_order_and_single_handshake() {
         let mut m = ConnectionMachine::new();
