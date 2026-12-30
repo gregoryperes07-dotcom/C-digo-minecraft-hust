@@ -550,9 +550,8 @@ fn send_configuration_disconnect(
     stream: &mut TcpStream,
     message: &str,
 ) -> io::Result<()> {
-    // The 26.4 configuration DisconnectPacket uses the same JSON component wire codec.
-    let body = LoginDisconnectPacket {
-        json_component: text_component_json(message),
+    let body = ConfigurationDisconnectPacket {
+        text: message.to_owned(),
     }
     .encode()
     .map_err(codec_io_error)?;
