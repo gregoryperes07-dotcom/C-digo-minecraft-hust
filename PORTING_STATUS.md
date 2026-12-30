@@ -17,7 +17,7 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Packet registry | Implemented table | All 264 clientbound/serverbound packet IDs from the pinned Minestom 26.4.1 PacketVanilla registries are ported in exact declaration order across handshake, status, login, configuration, and play. Payload codecs/handlers remain separate work. |
 | Connection state | Foundation | Handshake parsing, status/login/transfer intent, connection properties, and validated Login → Configuration → Play transitions. Full login handlers and packet dispatch remain unported. |
 | Cryptography | Primitive layer | X25519 key agreement and AES-128-CFB8 stream primitive with tests. Mojang session authentication, the 26.4 encryption request/response packet codecs, and activation timing are not integrated yet. |
-| TCP server | Initial | TCP accept loop, status response, ping/pong, configured frame cap and timeouts. Login still receives a deliberate disconnect; no playable session yet. |
+| TCP server | Integrated foundation | The live TCP listener now uses the same ProtocolConnection pipeline as tests: independent inbound/outbound states, incremental frame decoding, status/ping, and an explicit login disconnect. No authenticated player session or playable world yet. |
 | World / instance | Bootstrap only | Block-to-chunk/section/region addressing only. No chunks, block palettes, lighting, generators, instances, or Anvil persistence. |
 | Entity, event, command | Not started | Full APIs and behavior remain. |
 | Item, inventory, recipe, loot | Not started | Full gameplay behavior remains. |
