@@ -79,13 +79,15 @@ struct ServerRuntime {
 }
 
 impl ServerRuntime {
-    fn new(config: &ServerConfig) -> Self {
-        Self {
+    fn new(config: &ServerConfig) -> io::Result<Self> {
+        let session_verifier = MojangSessionServer::new(Duration::from_secs(5))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        Ok(Self {
             online_mode: config.online_mode,
             server_key_pair: Arc::new(X25519KeyPair::generate()),
-            session_verifier: Arc::new(MojangSessionServer::default()),
+            session_verifier: Arc::new(session_verifier),
             sessions: Arc::new(PlayerRegistry::new(config.max_players as usize)),
-        }
+        })
     }
 }
 
@@ -125,7 +127,7 @@ impl Server {
         }
 
         let listener = TcpListener::bind(config.bind_address)?;
-        let runtime = ServerRuntime::new(&config);
+        let runtime = ServerRuntime::new(&config)?;
         Ok(Self {
             listener,
             config,
