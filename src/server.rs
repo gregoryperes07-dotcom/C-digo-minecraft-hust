@@ -8,13 +8,14 @@
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use rand_core::{OsRng, RngCore};
 
+use crate::bootstrap::BootstrapAssets;
 use crate::auth::{
     authenticate_online, AuthError, AuthenticatedProfile, MojangSessionServer, PlayerRegistry,
     SessionVerifier,
@@ -32,7 +33,9 @@ use crate::protocol::{
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
-/// Default maximum frame size before authentication, matching Minestom's 8192-byte default.
+/// Conservative upper bound for a single Minecraft packet frame (including its packet ID).
+pub const DEFAULT_MAX_PACKET_SIZE: usize = 4 * 1024 * 1024;
+/// Reference pre-authentication frame limit; status/login clients are normally far below this.
 pub const DEFAULT_MAX_PRE_AUTH_PACKET_SIZE: usize = 8_192;
 
 /// Runtime configuration for the TCP server.
@@ -46,7 +49,7 @@ pub struct ServerConfig {
     pub max_players: u32,
     /// Maximum number of simultaneous TCP clients accepted.
     pub max_connections: usize,
-    /// Maximum permitted packet frame size.
+    /// Maximum permitted packet frame size, including large configuration registry packets.
     pub max_packet_size: usize,
     /// Read and write timeout for a connected socket.
     pub socket_timeout: Duration,
@@ -63,7 +66,7 @@ impl Default for ServerConfig {
             motd: "Minestom-RS".to_owned(),
             max_players: 20,
             max_connections: 256,
-            max_packet_size: DEFAULT_MAX_PRE_AUTH_PACKET_SIZE,
+            max_packet_size: DEFAULT_MAX_PACKET_SIZE,
             socket_timeout: Duration::from_secs(15),
             online_mode: true,
         }
@@ -76,17 +79,32 @@ struct ServerRuntime {
     server_key_pair: Arc<X25519KeyPair>,
     session_verifier: Arc<dyn SessionVerifier>,
     sessions: Arc<PlayerRegistry>,
+    bootstrap: Arc<BootstrapAssets>,
+    next_entity_id: Arc<AtomicU32>,
 }
 
 impl ServerRuntime {
     fn new(config: &ServerConfig) -> io::Result<Self> {
         let session_verifier = MojangSessionServer::new(Duration::from_secs(5))
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let bootstrap = Arc::new(BootstrapAssets::load_embedded()?);
+        let minimum_packet_size = bootstrap.minimum_packet_size();
+        if config.max_packet_size < minimum_packet_size.saturating_add(5) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "max_packet_size must be at least {} bytes for the pinned 26.4.1 registry snapshot",
+                    minimum_packet_size.saturating_add(5)
+                ),
+            ));
+        }
         Ok(Self {
             online_mode: config.online_mode,
             server_key_pair: Arc::new(X25519KeyPair::generate()),
             session_verifier: Arc::new(session_verifier),
             sessions: Arc::new(PlayerRegistry::new(config.max_players as usize)),
+            bootstrap,
+            next_entity_id: Arc::new(AtomicU32::new(1)),
         })
     }
 }
@@ -237,6 +255,8 @@ enum LoginPhase {
     },
     AwaitingConfiguration,
     AwaitingKnownPacks,
+    AwaitingFinishConfiguration,
+    Playing,
     Closed,
 }
 
@@ -513,13 +533,42 @@ fn handle_connection(
                         let _ = stream.shutdown(std::net::Shutdown::Write);
                         return Ok(());
                     }
-                    send_configuration_disconnect(
+                    send_configuration_payloads(
                         &mut connection,
                         stream,
-                        "The known-pack negotiation succeeded, but the 26.4.1 vanilla registry snapshot is not bundled yet.",
+                        &runtime.bootstrap.registries,
                     )?;
-                    let _ = stream.shutdown(std::net::Shutdown::Write);
-                    return Ok(());
+                    phase = LoginPhase::AwaitingFinishConfiguration;
+                }
+                "ClientFinishConfigurationPacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingFinishConfiguration)
+                        || !packet.body.is_empty()
+                    {
+                        return invalid_data("client finished configuration before registry transfer completed");
+                    }
+                    send_play_bootstrap(
+                        &mut connection,
+                        stream,
+                        &runtime.bootstrap,
+                        runtime.online_mode,
+                        &runtime.next_entity_id,
+                    )?;
+                    stream.set_read_timeout(None)?;
+                    phase = LoginPhase::Playing;
+                }
+                "ClientSettingsPacket" | "ClientPluginMessagePacket" => {
+                    if !matches!(
+                        &phase,
+                        LoginPhase::AwaitingKnownPacks
+                            | LoginPhase::AwaitingFinishConfiguration
+                            | LoginPhase::Playing
+                    ) {
+                        return invalid_data("client settings/plugin message arrived outside configuration or play");
+                    }
+                }
+                _ if matches!(&phase, LoginPhase::Playing) => {
+                    // Packet IDs and frame bounds have already been validated by ProtocolConnection.
+                    // Gameplay handlers (movement, chat, inventory, entities) are the next milestone.
                 }
                 _ => {
                     return invalid_data("packet is not supported by the current server milestone");
@@ -560,6 +609,86 @@ fn send_configuration_start(
     .encode()
     .map_err(codec_io_error)?;
     write_named_packet(connection, stream, "SelectKnownPacksPacket", &known_packs)
+}
+
+fn send_configuration_payloads(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    registries: &crate::bootstrap::RegistrySnapshot,
+) -> io::Result<()> {
+    for registry in &registries.registries {
+        write_named_packet(connection, stream, "RegistryDataPacket", &registry.body)?;
+    }
+    write_named_packet(connection, stream, "TagsPacket", &registries.tags_body)?;
+    write_named_packet(connection, stream, "FinishConfigurationPacket", &[])
+}
+
+fn send_play_bootstrap(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    assets: &BootstrapAssets,
+    online_mode: bool,
+    next_entity_id: &AtomicU32,
+) -> io::Result<()> {
+    let next_id = next_entity_id
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            (current > 0 && current < i32::MAX as u32).then_some(current + 1)
+        })
+        .map_err(|_| io::Error::other("entity ID space is exhausted"))?;
+    let join_name = if online_mode {
+        "JoinGamePacket"
+    } else {
+        "JoinGamePacketOffline"
+    };
+    let mut join_game = assets
+        .play
+        .packet(join_name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "join-game template is missing"))?
+        .to_vec();
+    if join_game.len() < 4 {
+        return invalid_data("join-game template is truncated");
+    }
+    join_game[..4].copy_from_slice(&(next_id as i32).to_be_bytes());
+    write_named_packet(connection, stream, "JoinGamePacket", &join_game)?;
+
+    for name in [
+        "ServerDifficultyPacket",
+        "SpawnPositionPacket",
+        "PlayerAbilitiesPacket",
+        "UpdateViewDistancePacket",
+        "PlayerPositionAndLookPacket",
+        "ChangeGameStatePacket",
+        "UpdateViewPositionPacket",
+        "ChunkBatchStartPacket",
+    ] {
+        let body = assets
+            .play
+            .packet(name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "play bootstrap template is missing"))?;
+        write_named_packet(connection, stream, name, body)?;
+    }
+
+    let chunk_template = assets
+        .play
+        .packet("ChunkDataPacket")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "chunk template is missing"))?;
+    if chunk_template.len() < 8 {
+        return invalid_data("chunk data template is truncated");
+    }
+    for chunk_x in -3_i32..=3 {
+        for chunk_z in -3_i32..=3 {
+            let mut chunk = chunk_template.to_vec();
+            chunk[..4].copy_from_slice(&chunk_x.to_be_bytes());
+            chunk[4..8].copy_from_slice(&chunk_z.to_be_bytes());
+            write_named_packet(connection, stream, "ChunkDataPacket", &chunk)?;
+        }
+    }
+
+    let batch_finished = assets
+        .play
+        .packet("ChunkBatchFinishedPacket")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "chunk-batch template is missing"))?;
+    write_named_packet(connection, stream, "ChunkBatchFinishedPacket", batch_finished)
 }
 
 fn register_session(
@@ -753,11 +882,11 @@ mod tests {
         let mut packet = PacketBuffer::new();
         packet.write_varint(packet_id);
         packet.write_bytes(body);
-        FrameIo::write(stream, packet.as_bytes(), DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
+        FrameIo::write(stream, packet.as_bytes(), DEFAULT_MAX_PACKET_SIZE)
     }
 
     fn read_packet(stream: &mut TcpStream) -> io::Result<(i32, Vec<u8>)> {
-        let frame = FrameIo::read(stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)?;
+        let frame = FrameIo::read(stream, DEFAULT_MAX_PACKET_SIZE)?;
         let mut packet = PacketBuffer::from_bytes(frame);
         let packet_id = packet.read_varint().map_err(codec_io_error)?;
         let body = packet.as_bytes()[packet.read_index()..].to_vec();
