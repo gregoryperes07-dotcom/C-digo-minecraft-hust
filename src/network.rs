@@ -99,6 +99,83 @@ impl PacketBuffer {
         self.bytes.push(value);
     }
 
+    /// Writes a signed 16-bit integer in network byte order.
+    pub fn write_i16(&mut self, value: i16) {
+        self.bytes.extend_from_slice(&value.to_be_bytes());
+    }
+
+    /// Reads a signed 16-bit integer in network byte order.
+    pub fn read_i16(&mut self) -> Result<i16, ProtocolError> {
+        Ok(i16::from_be_bytes(self.read_exact::<2>()?))
+    }
+
+    /// Writes an unsigned 32-bit integer in network byte order.
+    pub fn write_u32(&mut self, value: u32) {
+        self.bytes.extend_from_slice(&value.to_be_bytes());
+    }
+
+    /// Reads an unsigned 32-bit integer in network byte order.
+    pub fn read_u32(&mut self) -> Result<u32, ProtocolError> {
+        Ok(u32::from_be_bytes(self.read_exact::<4>()?))
+    }
+
+    /// Writes an unsigned 64-bit integer in network byte order.
+    pub fn write_u64(&mut self, value: u64) {
+        self.bytes.extend_from_slice(&value.to_be_bytes());
+    }
+
+    /// Reads an unsigned 64-bit integer in network byte order.
+    pub fn read_u64(&mut self) -> Result<u64, ProtocolError> {
+        Ok(u64::from_be_bytes(self.read_exact::<8>()?))
+    }
+
+    /// Writes a UUID as its 16 network-order bytes.
+    pub fn write_uuid(&mut self, value: [u8; 16]) {
+        self.bytes.extend_from_slice(&value);
+    }
+
+    /// Reads a UUID as 16 network-order bytes.
+    pub fn read_uuid(&mut self) -> Result<[u8; 16], ProtocolError> {
+        self.read_exact::<16>()
+    }
+
+    /// Writes a VarInt-length-prefixed byte array.
+    pub fn write_byte_array(&mut self, value: &[u8]) -> Result<(), ProtocolError> {
+        if value.len() > i32::MAX as usize {
+            return Err(ProtocolError::LengthOutOfRange {
+                length: i32::MAX,
+                maximum: i32::MAX as usize,
+            });
+        }
+        self.write_varint(value.len() as i32);
+        self.write_bytes(value);
+        Ok(())
+    }
+
+    /// Reads a VarInt-length-prefixed byte array with a strict maximum.
+    pub fn read_byte_array(&mut self, maximum_bytes: usize) -> Result<Vec<u8>, ProtocolError> {
+        let start = self.read_index;
+        let length = self.read_varint()?;
+        if length < 0 || length as usize > maximum_bytes {
+            self.read_index = start;
+            return Err(ProtocolError::LengthOutOfRange { length, maximum: maximum_bytes });
+        }
+        let end = match self.read_index.checked_add(length as usize) {
+            Some(end) => end,
+            None => {
+                self.read_index = start;
+                return Err(ProtocolError::LengthOutOfRange { length, maximum: maximum_bytes });
+            }
+        };
+        let Some(slice) = self.bytes.get(self.read_index..end) else {
+            self.read_index = start;
+            return Err(ProtocolError::UnexpectedEof);
+        };
+        let result = slice.to_vec();
+        self.read_index = end;
+        Ok(result)
+    }
+
     /// Writes a 16-bit unsigned integer in network byte order.
     pub fn write_u16(&mut self, value: u16) {
         self.bytes.extend_from_slice(&value.to_be_bytes());
@@ -370,6 +447,31 @@ mod tests {
         let mut buffer = PacketBuffer::from_bytes(vec![2, 0xff, 0xff]);
         assert_eq!(buffer.read_string(8), Err(ProtocolError::InvalidUtf8));
         assert_eq!(buffer.read_index(), 0);
+    }
+
+    #[test]
+    fn uuid_and_length_prefixed_byte_arrays_round_trip() {
+        let uuid = [0x12; 16];
+        let bytes = [1, 2, 3, 4, 5];
+        let mut buffer = PacketBuffer::new();
+        buffer.write_uuid(uuid);
+        buffer.write_byte_array(&bytes).unwrap();
+        assert_eq!(buffer.read_uuid(), Ok(uuid));
+        assert_eq!(buffer.read_byte_array(8), Ok(bytes.to_vec()));
+        assert_eq!(buffer.remaining(), 0);
+    }
+
+    #[test]
+    fn byte_array_rejects_oversized_and_truncated_data_without_consuming() {
+        let mut oversized = PacketBuffer::new();
+        oversized.write_varint(9);
+        oversized.write_bytes(&[0; 9]);
+        assert!(matches!(oversized.read_byte_array(8), Err(ProtocolError::LengthOutOfRange { .. })));
+        assert_eq!(oversized.read_index(), 0);
+
+        let mut truncated = PacketBuffer::from_bytes(vec![4, 1, 2]);
+        assert_eq!(truncated.read_byte_array(8), Err(ProtocolError::UnexpectedEof));
+        assert_eq!(truncated.read_index(), 0);
     }
 
     #[test]
