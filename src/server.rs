@@ -1167,8 +1167,7 @@ mod tests {
         send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
         assert_eq!(read_packet(&mut client).unwrap().0, 1);
 
-        let (packs_id, packs_body) =
-            read_packet(&mut client).expect("read requested known packs");
+        let (packs_id, packs_body) = read_packet(&mut client).expect("read requested known packs");
         assert_eq!(packs_id, 15);
         let packs = SelectKnownPacksPacket::decode(&packs_body).unwrap();
         assert_eq!(
@@ -1180,8 +1179,7 @@ mod tests {
             }]
         );
 
-        let (features_id, features_body) =
-            read_packet(&mut client).expect("read enabled features");
+        let (features_id, features_body) = read_packet(&mut client).expect("read enabled features");
         assert_eq!(features_id, 13);
         assert_eq!(
             UpdateEnabledFeaturesPacket::decode(&features_body)
