@@ -42,3 +42,15 @@ lengths, and the explicit login disconnect.
 Passing these checks validates the currently implemented slice only. It does
 not imply feature parity with Minestom or compatibility with joining and playing
 on a Minecraft server.
+
+## Module 2: network and protocol foundation
+
+The Rust implementation adds a reusable protocol layer under `src/protocol/`:
+
+- `frame.rs`: Minecraft VarInt frame prefixes, stream helpers, incremental TCP reads, malformed/overflow length rejection, and bounded incomplete-frame buffering.
+- `compression.rs`: the protocol data-length prefix and zlib compression threshold rules, including exact output-length checks and rejection of trailing or truncated zlib streams.
+- `registry.rs`: state/direction-scoped packet ID registry. Only IDs already verified in the initial handshake/status/login-disconnect implementation are pre-registered; configuration and play IDs are not guessed.
+- `connection.rs`: handshake parser, 26.4 server-address bound, connection properties, and legal protocol-state transitions.
+- `crypto.rs`: X25519 key agreement and AES-128-CFB8 streaming primitive. These are cryptographic building blocks, not a completed Mojang online-authentication flow.
+
+The upstream 26.4 release notes specify X25519 instead of the older RSA key exchange, introduce ApplyOptions/ClientOptionsApplied, and state that compression begins after LoginSuccess. The Rust code intentionally does not claim online login compatibility until those packet codecs, session authentication, and exact option activation flow are implemented and tested.
