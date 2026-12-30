@@ -430,6 +430,87 @@ impl LoginDisconnectPacket {
     }
 }
 
+/// Configuration-state disconnect using Minestom's binary component/NBT wire format.
+///
+/// This deliberately supports plain ASCII text only; it is used for server-owned
+/// shutdown/configuration notices. LoginDisconnectPacket remains JSON_COMPONENT.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigurationDisconnectPacket {
+    pub text: String,
+}
+
+impl ConfigurationDisconnectPacket {
+    pub fn encode(&self) -> Result<Vec<u8>, PacketCodecError> {
+        if !self.text.is_ascii() || self.text.len() > u16::MAX as usize {
+            return Err(PacketCodecError::InvalidField);
+        }
+
+        let mut buffer = PacketBuffer::new();
+        // COMPONENT root: TAG_COMPOUND, then a text component's named NBT fields.
+        buffer.write_u8(10);
+        buffer.write_u8(8);
+        write_io_utf8(&mut buffer, "type")?;
+        write_io_utf8(&mut buffer, "text")?;
+        buffer.write_u8(8);
+        write_io_utf8(&mut buffer, "text")?;
+        write_io_utf8(&mut buffer, &self.text)?;
+        buffer.write_u8(0);
+        Ok(buffer.as_bytes().to_vec())
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        let mut buffer = PacketBuffer::from_bytes(bytes.to_vec());
+        if buffer.read_u8()? != 10 || buffer.read_u8()? != 8 {
+            return Err(PacketCodecError::InvalidField);
+        }
+        let type_key = read_io_utf8(&mut buffer)?;
+        let component_type = read_io_utf8(&mut buffer)?;
+        if type_key != "type" || component_type != "text" || buffer.read_u8()? != 8 {
+            return Err(PacketCodecError::InvalidField);
+        }
+        let text_key = read_io_utf8(&mut buffer)?;
+        if text_key != "text" {
+            return Err(PacketCodecError::InvalidField);
+        }
+        let text = read_io_utf8(&mut buffer)?;
+        if buffer.read_u8()? != 0 {
+            return Err(PacketCodecError::InvalidField);
+        }
+        finish(&buffer, Self { text })
+    }
+}
+
+fn write_io_utf8(buffer: &mut PacketBuffer, value: &str) -> Result<(), PacketCodecError> {
+    if !value.is_ascii() || value.len() > u16::MAX as usize {
+        return Err(PacketCodecError::InvalidField);
+    }
+    buffer.write_u16(value.len() as u16);
+    buffer.write_bytes(value.as_bytes());
+    Ok(())
+}
+
+fn read_io_utf8(buffer: &mut PacketBuffer) -> Result<String, PacketCodecError> {
+    let length = buffer.read_u16()? as usize;
+    let start = buffer.read_index();
+    let end = start
+        .checked_add(length)
+        .ok_or(PacketCodecError::InvalidField)?;
+    let bytes = buffer
+        .as_bytes()
+        .get(start..end)
+        .ok_or(PacketCodecError::Protocol(ProtocolError::UnexpectedEof))?;
+    if !bytes.is_ascii() {
+        return Err(PacketCodecError::InvalidField);
+    }
+    let value = std::str::from_utf8(bytes)
+        .map_err(|_| PacketCodecError::Protocol(ProtocolError::InvalidUtf8))?
+        .to_owned();
+    for _ in 0..length {
+        buffer.read_u8()?;
+    }
+    Ok(value)
+}
+
 /// Eight-byte ping payload used by status and play ping packets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PingPacket {
@@ -540,6 +621,24 @@ mod tests {
         assert_eq!(
             StartConfigurationPacket::decode(&[]),
             Ok(StartConfigurationPacket)
+        );
+    }
+
+    #[test]
+    fn configuration_disconnect_uses_binary_component_nbt_not_json_string() {
+        let packet = ConfigurationDisconnectPacket {
+            text: "Configuration unavailable".to_owned(),
+        };
+        let encoded = packet.encode().unwrap();
+        assert_eq!(encoded[0], 10);
+        assert_eq!(encoded[1], 8);
+        assert_eq!(
+            ConfigurationDisconnectPacket::decode(&encoded).unwrap(),
+            packet
+        );
+        assert_eq!(
+            ConfigurationDisconnectPacket { text: "é".into() }.encode(),
+            Err(PacketCodecError::InvalidField)
         );
     }
 
