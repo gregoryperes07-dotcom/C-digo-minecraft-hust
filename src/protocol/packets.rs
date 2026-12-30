@@ -484,6 +484,8 @@ mod tests {
         assert_eq!(ClientFinishConfigurationPacket::decode(&[]), Ok(ClientFinishConfigurationPacket));
         assert_eq!(FinishConfigurationPacket::decode(&[]), Ok(FinishConfigurationPacket));
         assert_eq!(ClientLoginAcknowledgedPacket::decode(&[0]), Err(PacketCodecError::TrailingBytes));
+        assert_eq!(ClientConfigurationAckPacket::decode(&[]), Ok(ClientConfigurationAckPacket));
+        assert_eq!(StartConfigurationPacket::decode(&[]), Ok(StartConfigurationPacket));
     }
 
     #[test]
