@@ -125,13 +125,21 @@ pub fn validate_username(username: &str) -> Result<(), AuthError> {
 
 /// Converts a compact or dashed hexadecimal UUID from Mojang to protocol bytes.
 pub fn parse_profile_uuid(value: &str) -> Result<[u8; 16], AuthError> {
-    let compact: String = value.chars().filter(|character| *character != '-').collect();
-    if compact.len() != 32 || !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let bytes = value.as_bytes();
+    let compact_format = bytes.len() == 32 && bytes.iter().all(u8::is_ascii_hexdigit);
+    let dashed_format = bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit());
+    if !compact_format && !dashed_format {
         return Err(AuthError::InvalidProfile);
     }
+    let compact: Vec<u8> = bytes.iter().copied().filter(|byte| *byte != b'-').collect();
 
     let mut uuid = [0_u8; 16];
-    for (index, chunk) in compact.as_bytes().chunks_exact(2).enumerate() {
+    for (index, chunk) in compact.chunks_exact(2).enumerate() {
         let high = (chunk[0] as char)
             .to_digit(16)
             .ok_or(AuthError::InvalidProfile)?;
@@ -212,7 +220,11 @@ impl SessionVerifier for MojangSessionServer {
         client_ip: Option<IpAddr>,
     ) -> Result<AuthenticatedProfile, AuthError> {
         validate_username(username)?;
-        if server_digest.is_empty() || server_digest.len() > 128 {
+        if server_digest.len() != 40
+            || !server_digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'A'..=b'V').contains(&byte))
+        {
             return Err(AuthError::InvalidProfile);
         }
 
