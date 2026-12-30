@@ -379,4 +379,42 @@ mod tests {
             .expect_err("frame must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
+
+    #[test]
+    fn login_intent_returns_a_protocol_disconnect_instead_of_fake_success() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test listener");
+        let address = listener.local_addr().expect("listener address");
+        let config = ServerConfig {
+            bind_address: address,
+            ..ServerConfig::default()
+        };
+
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept client");
+            handle_connection(&mut stream, &config).expect("send login disconnect");
+        });
+
+        let mut client = TcpStream::connect(address).expect("connect test client");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("set test read timeout");
+
+        let mut handshake = PacketBuffer::new();
+        handshake.write_varint(0);
+        handshake.write_varint(PROTOCOL_VERSION);
+        handshake.write_string("localhost");
+        handshake.write_u16(25565);
+        handshake.write_varint(2);
+        send_packet(&mut client, &handshake).expect("send login handshake");
+
+        let mut disconnect = read_test_frame(&mut client).expect("read login disconnect");
+        assert_eq!(disconnect.read_varint(), Ok(0));
+        let component = disconnect
+            .read_string(DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
+            .expect("disconnect component");
+        assert!(component.contains("login/gameplay is not implemented yet"));
+        assert_eq!(disconnect.remaining(), 0);
+        worker.join().expect("server worker");
+    }
+
 }
