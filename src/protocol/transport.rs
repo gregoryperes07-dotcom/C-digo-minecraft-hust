@@ -143,6 +143,13 @@ impl ProtocolConnection {
             .cloned()
             .ok_or(TransportError::UnknownPacket { state: self.state(), direction, id })?;
         let body = buffer.as_bytes()[buffer.read_index()..].to_vec();
+        match self.role {
+            ProtocolRole::Server if descriptor.name == "ClientHandshakePacket" => {
+                self.state.accept_handshake(&body)?;
+            }
+            ProtocolRole::Server => self.state.apply_client_packet_state(&descriptor.name)?,
+            ProtocolRole::Client => self.state.apply_server_packet_state(&descriptor.name)?,
+        }
         Ok(Some(DecodedPacket { descriptor, body }))
     }
 
@@ -164,6 +171,13 @@ impl ProtocolConnection {
         FrameIo::write(&mut frame, &payload, self.maximum_frame)
             .map_err(|error| TransportError::Io(error.to_string()))?;
         if let Some(cipher) = &mut self.encryptor { cipher.apply(&mut frame); }
+        match self.role {
+            ProtocolRole::Client if packet_name == "ClientHandshakePacket" => {
+                self.state.accept_handshake(body)?;
+            }
+            ProtocolRole::Client => self.state.apply_client_packet_state(packet_name)?,
+            ProtocolRole::Server => self.state.apply_server_packet_state(packet_name)?,
+        }
         Ok(frame)
     }
 
@@ -195,9 +209,8 @@ mod tests {
         server.feed(&frame).unwrap();
         let decoded=server.next_packet().unwrap().unwrap();
         assert_eq!(decoded.descriptor.name,"ClientHandshakePacket");
-        server.accept_handshake(&decoded.body).unwrap();
-        client.accept_handshake(&decoded.body).unwrap();
         assert_eq!(server.state(),ConnectionState::Status);
+        assert_eq!(client.state(),ConnectionState::Status);
 
         let request=client.encode_packet("StatusRequestPacket",&[]).unwrap();
         server.feed(&request).unwrap();
@@ -221,8 +234,8 @@ mod tests {
         let frame=client.encode_packet("ClientHandshakePacket",&handshake).unwrap();
         server.feed(&frame).unwrap();
         let packet=server.next_packet().unwrap().unwrap();
-        server.accept_handshake(&packet.body).unwrap();
-        client.accept_handshake(&packet.body).unwrap();
+        assert_eq!(server.state(),ConnectionState::Status);
+        assert_eq!(client.state(),ConnectionState::Status);
 
         let key=[0x44;16]; let iv=[0x22;16];
         client.enable_encryption(
