@@ -1,4 +1,8 @@
 //! Minecraft network protocol subsystem.
+//!
+//! Public APIs in this module are being stabilized against the upstream packet
+//! model; individual field-level API documentation is tracked with each codec.
+#![allow(missing_docs)]
 pub mod compression;
 pub mod connection;
 pub mod crypto;
