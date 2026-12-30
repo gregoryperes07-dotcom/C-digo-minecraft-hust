@@ -170,7 +170,7 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                                     .to_owned(),
                         }
                         .encode()
-                        .map_err(transport_io_error)?;
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         let frame = connection
                             .encode_packet("LoginDisconnectPacket", &body)
                             .map_err(transport_io_error)?;
@@ -188,7 +188,7 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                         json_response: status_json(&config.motd, config.max_players),
                     }
                     .encode()
-                    .map_err(transport_io_error)?;
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                     let frame = connection
                         .encode_packet("ResponsePacket", &body)
                         .map_err(transport_io_error)?;
@@ -196,7 +196,7 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                     stream.flush()?;
                 }
                 "ClientPingRequestPacket" => {
-                    let ping = PingPacket::decode(&packet.body).map_err(transport_io_error)?;
+                    let ping = PingPacket::decode(&packet.body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                     let frame = connection
                         .encode_packet("PingResponsePacket", &ping.encode())
                         .map_err(transport_io_error)?;
