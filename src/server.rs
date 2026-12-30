@@ -165,7 +165,7 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                     if handshake.intent != HandshakeIntent::Status {
                         let body = LoginDisconnectPacket {
-                            json_component: "{\\"text\\":\\"Minestom-RS: login/gameplay is not implemented yet.\\"}".to_owned(),
+                            json_component: r#"{"text":"Minestom-RS: login/gameplay is not implemented yet."}"#.to_owned(),
                         }
                         .encode()
                         .map_err(transport_io_error)?;
