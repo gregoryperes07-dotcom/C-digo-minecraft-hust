@@ -168,10 +168,7 @@ impl RegistryDataPacket {
             match &entry.data {
                 None => buffer.write_bool(false),
                 Some(data) => {
-                    if data.is_empty()
-                        || data.len() > MAX_NBT_BYTES
-                        || !matches!(data[0], 1..=12)
-                    {
+                    if data.is_empty() || data.len() > MAX_NBT_BYTES || !matches!(data[0], 1..=12) {
                         return Err(PacketCodecError::InvalidField);
                     }
                     buffer.write_bool(true);

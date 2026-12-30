@@ -490,7 +490,9 @@ fn handle_connection(
                 }
                 "ClientSelectKnownPacksPacket" => {
                     if !matches!(&phase, LoginPhase::AwaitingKnownPacks) {
-                        return invalid_data("known-pack response arrived before the server request");
+                        return invalid_data(
+                            "known-pack response arrived before the server request",
+                        );
                     }
                     let _known_packs = ClientSelectKnownPacksPacket::decode(&packet.body)
                         .map_err(codec_io_error)?;
@@ -516,8 +518,12 @@ fn send_configuration_start(
 ) -> io::Result<()> {
     // PluginMessage brand payload: channel string followed by a VarInt byte array.
     let mut brand = PacketBuffer::new();
-    brand.try_write_string("minecraft:brand").map_err(codec_io_error)?;
-    brand.write_byte_array(b"Minestom-RS").map_err(codec_io_error)?;
+    brand
+        .try_write_string("minecraft:brand")
+        .map_err(codec_io_error)?;
+    brand
+        .write_byte_array(b"Minestom-RS")
+        .map_err(codec_io_error)?;
     write_named_packet(connection, stream, "PluginMessagePacket", brand.as_bytes())?;
 
     let features = UpdateEnabledFeaturesPacket {
@@ -844,7 +850,10 @@ mod tests {
         assert_eq!(brand_id, 1);
         let mut brand = PacketBuffer::from_bytes(body);
         assert_eq!(brand.read_string(64).unwrap(), "minecraft:brand");
-        assert_eq!(brand.read_byte_array(64).unwrap().as_slice(), b"Minestom-RS");
+        assert_eq!(
+            brand.read_byte_array(64).unwrap().as_slice(),
+            b"Minestom-RS"
+        );
         assert_eq!(brand.remaining(), 0);
 
         let (features_id, body) = read_packet(&mut client).expect("read enabled features");
@@ -855,14 +864,20 @@ mod tests {
         let (packs_id, body) = read_packet(&mut client).expect("read known packs request");
         assert_eq!(packs_id, 15);
         let packs = SelectKnownPacksPacket::decode(&body).unwrap();
-        assert_eq!(packs.entries, vec![KnownPackEntry {
-            namespace: "minecraft".to_owned(),
-            id: "core".to_owned(),
-            version: MINECRAFT_VERSION.to_owned(),
-        }]);
+        assert_eq!(
+            packs.entries,
+            vec![KnownPackEntry {
+                namespace: "minecraft".to_owned(),
+                id: "core".to_owned(),
+                version: MINECRAFT_VERSION.to_owned(),
+            }]
+        );
 
-        let response = ClientSelectKnownPacksPacket { entries: packs.entries }
-            .encode().expect("encode known packs response");
+        let response = ClientSelectKnownPacksPacket {
+            entries: packs.entries,
+        }
+        .encode()
+        .expect("encode known packs response");
         send_packet(&mut client, 7, &response).expect("send known packs response");
 
         let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
