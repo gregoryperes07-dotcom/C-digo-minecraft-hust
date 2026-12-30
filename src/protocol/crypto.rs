@@ -213,7 +213,7 @@ fn java_byte_array_hash(bytes: &[u8]) -> i32 {
 struct JavaRandom { seed: u64 }
 impl JavaRandom {
     fn new(seed: i32) -> Self {
-        Self { seed: ((seed as u32 as u64) ^ 0x5deece66d) & ((1_u64 << 48) - 1) }
+        Self { seed: ((seed as i64 as u64) ^ 0x5deece66d) & ((1_u64 << 48) - 1) }
     }
     fn next(&mut self, bits: u32) -> u32 {
         self.seed = self.seed.wrapping_mul(0x5deece66d).wrapping_add(0xb) & ((1_u64 << 48) - 1);
