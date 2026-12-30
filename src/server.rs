@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+#[cfg(test)]
 use crate::network::PacketBuffer;
 #[cfg(test)]
 use crate::protocol::FrameIo;
