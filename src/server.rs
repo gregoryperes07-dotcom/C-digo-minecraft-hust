@@ -1166,8 +1166,29 @@ mod tests {
 
         send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
         assert_eq!(read_packet(&mut client).unwrap().0, 1);
-        assert_eq!(read_packet(&mut client).unwrap().0, 13);
-        assert_eq!(read_packet(&mut client).unwrap().0, 15);
+
+        let (packs_id, packs_body) =
+            read_packet(&mut client).expect("read requested known packs");
+        assert_eq!(packs_id, 15);
+        let packs = SelectKnownPacksPacket::decode(&packs_body).unwrap();
+        assert_eq!(
+            packs.entries,
+            vec![KnownPackEntry {
+                namespace: "minecraft".to_owned(),
+                id: "core".to_owned(),
+                version: MINECRAFT_VERSION.to_owned(),
+            }]
+        );
+
+        let (features_id, features_body) =
+            read_packet(&mut client).expect("read enabled features");
+        assert_eq!(features_id, 13);
+        assert_eq!(
+            UpdateEnabledFeaturesPacket::decode(&features_body)
+                .unwrap()
+                .features,
+            vec!["minecraft:vanilla"]
+        );
 
         let unrequested = ClientSelectKnownPacksPacket {
             entries: vec![KnownPackEntry {
