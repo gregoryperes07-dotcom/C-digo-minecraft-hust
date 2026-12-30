@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use rand_core::{OsRng, RngCore};
 
-use crate::bootstrap::BootstrapAssets;
 use crate::auth::{
     authenticate_online, AuthError, AuthenticatedProfile, MojangSessionServer, PlayerRegistry,
     SessionVerifier,
 };
+use crate::bootstrap::BootstrapAssets;
 use crate::network::PacketBuffer;
 #[cfg(test)]
 use crate::protocol::FrameIo;
@@ -544,7 +544,9 @@ fn handle_connection(
                     if !matches!(&phase, LoginPhase::AwaitingFinishConfiguration)
                         || !packet.body.is_empty()
                     {
-                        return invalid_data("client finished configuration before registry transfer completed");
+                        return invalid_data(
+                            "client finished configuration before registry transfer completed",
+                        );
                     }
                     send_play_bootstrap(
                         &mut connection,
@@ -563,7 +565,9 @@ fn handle_connection(
                             | LoginPhase::AwaitingFinishConfiguration
                             | LoginPhase::Playing
                     ) {
-                        return invalid_data("client settings/plugin message arrived outside configuration or play");
+                        return invalid_data(
+                            "client settings/plugin message arrived outside configuration or play",
+                        );
                     }
                 }
                 _ if matches!(&phase, LoginPhase::Playing) => {
@@ -661,10 +665,12 @@ fn send_play_bootstrap(
         "UpdateViewPositionPacket",
         "ChunkBatchStartPacket",
     ] {
-        let body = assets
-            .play
-            .packet(name)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "play bootstrap template is missing"))?;
+        let body = assets.play.packet(name).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "play bootstrap template is missing",
+            )
+        })?;
         write_named_packet(connection, stream, name, body)?;
     }
 
@@ -687,8 +693,18 @@ fn send_play_bootstrap(
     let batch_finished = assets
         .play
         .packet("ChunkBatchFinishedPacket")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "chunk-batch template is missing"))?;
-    write_named_packet(connection, stream, "ChunkBatchFinishedPacket", batch_finished)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "chunk-batch template is missing",
+            )
+        })?;
+    write_named_packet(
+        connection,
+        stream,
+        "ChunkBatchFinishedPacket",
+        batch_finished,
+    )
 }
 
 fn register_session(
