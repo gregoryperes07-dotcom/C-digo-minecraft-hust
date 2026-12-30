@@ -798,8 +798,8 @@ mod tests {
         send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
         let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
         assert_eq!(disconnect_id, 2);
-        let disconnect = ConfigurationDisconnectPacket::decode(&body)
-            .expect("decode configuration component");
+        let disconnect =
+            ConfigurationDisconnectPacket::decode(&body).expect("decode configuration component");
         assert!(disconnect.text.contains("registry and world configuration"));
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
