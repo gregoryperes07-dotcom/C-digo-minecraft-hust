@@ -15,9 +15,10 @@ pub use connection::{ConnectionMachine, Handshake, HandshakeIntent, StateError};
 pub use crypto::{x25519_public_key_from_x509, Aes128Cfb8, CryptoError, X25519KeyPair};
 pub use frame::{FrameDecoder, FrameError, FrameIo};
 pub use packets::{
-    ApplyOptionsPacket, ClientEncryptionResponsePacket, ClientLoginStartPacket,
-    ClientOptionsAppliedPacket, ConnectionOptions, EncryptionRequestPacket, GameProfile,
-    LoginSuccessPacket, PacketCodecError, PingPacket, ProfileProperty, SetCompressionPacket,
-    StatusResponsePacket,
+    ApplyOptionsPacket, ClientEncryptionResponsePacket, ClientFinishConfigurationPacket,
+    ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
+    ConnectionOptions, EncryptionRequestPacket, FinishConfigurationPacket, GameProfile,
+    LoginDisconnectPacket, LoginSuccessPacket, PacketCodecError, PingPacket, ProfileProperty,
+    SetCompressionPacket, StatusResponsePacket,
 };
 pub use registry::{PacketDescriptor, PacketDirection, PacketRegistry, RegistryError};
