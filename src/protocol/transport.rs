@@ -206,8 +206,12 @@ impl ProtocolConnection {
                 self.inbound_state.accept_handshake(&body)?;
                 self.outbound_state.accept_handshake(&body)?;
             }
-            ProtocolRole::Server => self.inbound_state.apply_client_packet_state(&descriptor.name)?,
-            ProtocolRole::Client => self.inbound_state.apply_server_packet_state(&descriptor.name)?,
+            ProtocolRole::Server => self
+                .inbound_state
+                .apply_client_packet_state(&descriptor.name)?,
+            ProtocolRole::Client => self
+                .inbound_state
+                .apply_server_packet_state(&descriptor.name)?,
         }
         Ok(Some(DecodedPacket { descriptor, body }))
     }
@@ -361,54 +365,95 @@ mod tests {
         let mut server = ProtocolConnection::vanilla(ProtocolRole::Server, 8192);
 
         let handshake = handshake_payload(2);
-        let frame = client.encode_packet("ClientHandshakePacket", &handshake).unwrap();
+        let frame = client
+            .encode_packet("ClientHandshakePacket", &handshake)
+            .unwrap();
         server.feed(&frame).unwrap();
-        assert_eq!(server.next_packet().unwrap().unwrap().descriptor.name, "ClientHandshakePacket");
+        assert_eq!(
+            server.next_packet().unwrap().unwrap().descriptor.name,
+            "ClientHandshakePacket"
+        );
         assert_eq!(client.state(), ConnectionState::Login);
         assert_eq!(server.state(), ConnectionState::Login);
 
         let login_success = crate::protocol::LoginSuccessPacket {
-            profile: crate::protocol::GameProfile { uuid: [1; 16], name: "Player".into(), properties: vec![] },
+            profile: crate::protocol::GameProfile {
+                uuid: [1; 16],
+                name: "Player".into(),
+                properties: vec![],
+            },
             session_id: [2; 16],
             options: crate::protocol::ConnectionOptions::new(0).unwrap(),
-        }.encode().unwrap();
-        let frame = server.encode_packet("LoginSuccessPacket", &login_success).unwrap();
+        }
+        .encode()
+        .unwrap();
+        let frame = server
+            .encode_packet("LoginSuccessPacket", &login_success)
+            .unwrap();
         assert_eq!(server.state(), ConnectionState::Login);
         assert_eq!(server.outbound_state(), ConnectionState::Configuration);
         client.feed(&frame).unwrap();
-        assert_eq!(client.next_packet().unwrap().unwrap().descriptor.name, "LoginSuccessPacket");
+        assert_eq!(
+            client.next_packet().unwrap().unwrap().descriptor.name,
+            "LoginSuccessPacket"
+        );
         assert_eq!(client.state(), ConnectionState::Configuration);
         assert_eq!(client.outbound_state(), ConnectionState::Login);
 
-        let frame = client.encode_packet("ClientLoginAcknowledgedPacket", &[]).unwrap();
+        let frame = client
+            .encode_packet("ClientLoginAcknowledgedPacket", &[])
+            .unwrap();
         assert_eq!(client.outbound_state(), ConnectionState::Configuration);
         server.feed(&frame).unwrap();
-        assert_eq!(server.next_packet().unwrap().unwrap().descriptor.name, "ClientLoginAcknowledgedPacket");
+        assert_eq!(
+            server.next_packet().unwrap().unwrap().descriptor.name,
+            "ClientLoginAcknowledgedPacket"
+        );
         assert_eq!(server.state(), ConnectionState::Configuration);
 
-        let frame = client.encode_packet("ClientFinishConfigurationPacket", &[]).unwrap();
+        let frame = client
+            .encode_packet("ClientFinishConfigurationPacket", &[])
+            .unwrap();
         assert_eq!(client.outbound_state(), ConnectionState::Play);
         server.feed(&frame).unwrap();
-        assert_eq!(server.next_packet().unwrap().unwrap().descriptor.name, "ClientFinishConfigurationPacket");
+        assert_eq!(
+            server.next_packet().unwrap().unwrap().descriptor.name,
+            "ClientFinishConfigurationPacket"
+        );
         assert_eq!(server.state(), ConnectionState::Play);
 
-        let frame = server.encode_packet("FinishConfigurationPacket", &[]).unwrap();
+        let frame = server
+            .encode_packet("FinishConfigurationPacket", &[])
+            .unwrap();
         assert_eq!(server.outbound_state(), ConnectionState::Play);
         client.feed(&frame).unwrap();
-        assert_eq!(client.next_packet().unwrap().unwrap().descriptor.name, "FinishConfigurationPacket");
+        assert_eq!(
+            client.next_packet().unwrap().unwrap().descriptor.name,
+            "FinishConfigurationPacket"
+        );
         assert_eq!(client.state(), ConnectionState::Play);
 
-        let frame = server.encode_packet("StartConfigurationPacket", &[]).unwrap();
+        let frame = server
+            .encode_packet("StartConfigurationPacket", &[])
+            .unwrap();
         assert_eq!(server.outbound_state(), ConnectionState::Configuration);
         client.feed(&frame).unwrap();
-        assert_eq!(client.next_packet().unwrap().unwrap().descriptor.name, "StartConfigurationPacket");
+        assert_eq!(
+            client.next_packet().unwrap().unwrap().descriptor.name,
+            "StartConfigurationPacket"
+        );
         assert_eq!(client.state(), ConnectionState::Configuration);
         assert_eq!(client.outbound_state(), ConnectionState::Play);
 
-        let frame = client.encode_packet("ClientConfigurationAckPacket", &[]).unwrap();
+        let frame = client
+            .encode_packet("ClientConfigurationAckPacket", &[])
+            .unwrap();
         assert_eq!(client.outbound_state(), ConnectionState::Configuration);
         server.feed(&frame).unwrap();
-        assert_eq!(server.next_packet().unwrap().unwrap().descriptor.name, "ClientConfigurationAckPacket");
+        assert_eq!(
+            server.next_packet().unwrap().unwrap().descriptor.name,
+            "ClientConfigurationAckPacket"
+        );
         assert_eq!(server.state(), ConnectionState::Configuration);
     }
 

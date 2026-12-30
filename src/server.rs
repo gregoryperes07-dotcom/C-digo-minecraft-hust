@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crate::network::PacketBuffer;
 use crate::protocol::{
-    FrameIo, Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket,
-    ProtocolConnection, ProtocolRole, StatusResponsePacket, TransportError,
+    FrameIo, Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket, ProtocolConnection,
+    ProtocolRole, StatusResponsePacket, TransportError,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
@@ -165,7 +165,9 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                     if handshake.intent != HandshakeIntent::Status {
                         let body = LoginDisconnectPacket {
-                            json_component: r#"{"text":"Minestom-RS: login/gameplay is not implemented yet."}"#.to_owned(),
+                            json_component:
+                                r#"{"text":"Minestom-RS: login/gameplay is not implemented yet."}"#
+                                    .to_owned(),
                         }
                         .encode()
                         .map_err(transport_io_error)?;
@@ -194,8 +196,7 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
                     stream.flush()?;
                 }
                 "ClientPingRequestPacket" => {
-                    let ping = PingPacket::decode(&packet.body)
-                        .map_err(transport_io_error)?;
+                    let ping = PingPacket::decode(&packet.body).map_err(transport_io_error)?;
                     let frame = connection
                         .encode_packet("PingResponsePacket", &ping.encode())
                         .map_err(transport_io_error)?;
@@ -245,7 +246,6 @@ fn json_escape(value: &str) -> String {
     escaped
 }
 
-
 fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
     FrameIo::read(stream, maximum)
 }
@@ -253,7 +253,6 @@ fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
 fn write_frame(stream: &mut TcpStream, packet: &[u8], maximum: usize) -> io::Result<()> {
     FrameIo::write(stream, packet, maximum)
 }
-
 
 fn invalid_data<T>(message: &'static str) -> io::Result<T> {
     Err(io::Error::new(io::ErrorKind::InvalidData, message))
