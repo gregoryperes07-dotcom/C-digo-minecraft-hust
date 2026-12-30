@@ -642,10 +642,10 @@ fn invalid_data<T>(message: &'static str) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::IpAddr;
     use crate::protocol::{
         derive_session_keys, ClientLoginStartPacket, EncryptionRequestPacket, LoginSuccessPacket,
     };
+    use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(2);
