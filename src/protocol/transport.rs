@@ -171,7 +171,7 @@ impl ProtocolConnection {
         let id = buffer.read_varint()?;
         if id < 0 {
             return Err(TransportError::UnknownPacket {
-                state: self.state(),
+                state: self.inbound_state.state(),
                 direction: self.inbound_direction(),
                 id,
             });
