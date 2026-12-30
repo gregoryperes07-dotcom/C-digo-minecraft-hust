@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::network::{PacketBuffer, ProtocolError};
+use crate::protocol::FrameIo;
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
 /// Default maximum frame size before authentication, matching Minestom's 8192-byte default.
@@ -242,40 +243,11 @@ fn read_packet_id(packet: &mut PacketBuffer) -> io::Result<i32> {
 }
 
 fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
-    let length = read_stream_varint(stream)?;
-    if length < 0 || length as usize > maximum {
-        return invalid_data("packet frame length is negative or exceeds configured maximum");
-    }
-    let mut packet = vec![0; length as usize];
-    stream.read_exact(&mut packet)?;
-    Ok(packet)
+    FrameIo::read(stream, maximum)
 }
 
 fn write_frame(stream: &mut TcpStream, packet: &[u8], maximum: usize) -> io::Result<()> {
-    if packet.len() > maximum || packet.len() > i32::MAX as usize {
-        return invalid_data("outgoing packet exceeds configured maximum");
-    }
-    let mut frame = PacketBuffer::new();
-    frame.write_varint(packet.len() as i32);
-    frame.write_bytes(packet);
-    stream.write_all(frame.as_bytes())?;
-    stream.flush()
-}
-
-fn read_stream_varint(stream: &mut TcpStream) -> io::Result<i32> {
-    let mut result = 0_u32;
-    for shift in (0..=28).step_by(7) {
-        let mut byte = [0_u8; 1];
-        stream.read_exact(&mut byte)?;
-        if shift == 28 && (byte[0] & 0xf0) != 0 {
-            return invalid_data("VarInt frame length overflows 32 bits");
-        }
-        result |= ((byte[0] & 0x7f) as u32) << shift;
-        if (byte[0] & 0x80) == 0 {
-            return Ok(result as i32);
-        }
-    }
-    invalid_data("VarInt frame length uses more than five bytes")
+    FrameIo::write(stream, packet, maximum)
 }
 
 fn protocol_io_error(error: ProtocolError) -> io::Error {
@@ -295,13 +267,7 @@ mod tests {
     }
 
     fn read_test_frame(stream: &mut TcpStream) -> io::Result<PacketBuffer> {
-        let length = read_stream_varint(stream)?;
-        if length < 0 || length as usize > DEFAULT_MAX_PRE_AUTH_PACKET_SIZE {
-            return invalid_data("bad test frame");
-        }
-        let mut bytes = vec![0; length as usize];
-        stream.read_exact(&mut bytes)?;
-        Ok(PacketBuffer::from_bytes(bytes))
+        Ok(PacketBuffer::from_bytes(FrameIo::read(stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)?))
     }
 
     #[test]
