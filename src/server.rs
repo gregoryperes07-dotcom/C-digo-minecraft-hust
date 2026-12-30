@@ -264,7 +264,7 @@ fn handle_connection(
         while let Some(packet) = connection.next_packet().map_err(transport_io_error)? {
             match packet.descriptor.name.as_str() {
                 "ClientHandshakePacket" => {
-                    if !matches!(phase, LoginPhase::AwaitingHandshake) {
+                    if !matches!(&phase, LoginPhase::AwaitingHandshake) {
                         return invalid_data("duplicate or out-of-order handshake");
                     }
                     let handshake = Handshake::decode(&packet.body)
@@ -282,13 +282,13 @@ fn handle_connection(
                             LoginPhase::Closed
                         }
                     };
-                    if matches!(phase, LoginPhase::Closed) {
+                    if matches!(&phase, LoginPhase::Closed) {
                         let _ = stream.shutdown(std::net::Shutdown::Write);
                         return Ok(());
                     }
                 }
                 "StatusRequestPacket" => {
-                    if !matches!(phase, LoginPhase::Status) || !packet.body.is_empty() {
+                    if !matches!(&phase, LoginPhase::Status) || !packet.body.is_empty() {
                         return invalid_data("status request is invalid in this connection state");
                     }
                     let online_players = runtime
@@ -307,7 +307,7 @@ fn handle_connection(
                     write_named_packet(&mut connection, stream, "ResponsePacket", &body)?;
                 }
                 "ClientPingRequestPacket" => {
-                    if !matches!(phase, LoginPhase::Status) {
+                    if !matches!(&phase, LoginPhase::Status) {
                         return invalid_data("ping is invalid in this connection state");
                     }
                     let ping = PingPacket::decode(&packet.body).map_err(codec_io_error)?;
@@ -321,7 +321,7 @@ fn handle_connection(
                     return Ok(());
                 }
                 "ClientLoginStartPacket" => {
-                    if !matches!(phase, LoginPhase::AwaitingLoginStart) {
+                    if !matches!(&phase, LoginPhase::AwaitingLoginStart) {
                         return invalid_data("login start is invalid in this connection state");
                     }
                     let protocol_version = login_protocol_version
@@ -481,7 +481,7 @@ fn handle_connection(
                 "ClientLoginAcknowledgedPacket" => {
                     ClientLoginAcknowledgedPacket::decode(&packet.body)
                         .map_err(codec_io_error)?;
-                    if !matches!(phase, LoginPhase::AwaitingConfiguration) {
+                    if !matches!(&phase, LoginPhase::AwaitingConfiguration) {
                         return invalid_data("login acknowledgement arrived before LoginSuccess");
                     }
                     send_configuration_disconnect(
