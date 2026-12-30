@@ -254,7 +254,10 @@ impl PacketBuffer {
         }
         let Some(end) = self.read_index.checked_add(length as usize) else {
             self.read_index = start;
-            return Err(ProtocolError::LengthOutOfRange { length, maximum: maximum_bytes });
+            return Err(ProtocolError::LengthOutOfRange {
+                length,
+                maximum: maximum_bytes,
+            });
         };
         let Some(bytes) = self.bytes.get(self.read_index..end) else {
             self.read_index = start;
@@ -340,7 +343,9 @@ mod tests {
         let mut int = PacketBuffer::from_bytes(vec![0xff, 0xff, 0xff, 0xff, 0x10]);
         assert_eq!(int.read_varint(), Err(ProtocolError::VarIntTooLong));
         assert_eq!(int.read_index(), 0);
-        let mut long = PacketBuffer::from_bytes(vec![0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x02]);
+        let mut long = PacketBuffer::from_bytes(vec![
+            0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02,
+        ]);
         assert_eq!(long.read_varlong(), Err(ProtocolError::VarIntTooLong));
         assert_eq!(long.read_index(), 0);
     }

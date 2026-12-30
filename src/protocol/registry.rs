@@ -1,9 +1,12 @@
 //! State- and direction-aware packet registry.
-use std::collections::HashMap;
 use crate::network::ConnectionState;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PacketDirection { Serverbound, Clientbound }
+pub enum PacketDirection {
+    Serverbound,
+    Clientbound,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PacketDescriptor {
@@ -13,15 +16,34 @@ pub struct PacketDescriptor {
     pub name: String,
 }
 impl PacketDescriptor {
-    pub fn new(state: ConnectionState, direction: PacketDirection, id: i32, name: impl Into<String>) -> Self {
-        Self { state, direction, id, name: name.into() }
+    pub fn new(
+        state: ConnectionState,
+        direction: PacketDirection,
+        id: i32,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            state,
+            direction,
+            id,
+            name: name.into(),
+        }
     }
 }
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct PacketKey { state: ConnectionState, direction: PacketDirection, id: i32 }
+struct PacketKey {
+    state: ConnectionState,
+    direction: PacketDirection,
+    id: i32,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RegistryError { NegativeId, EmptyName, DuplicateId, DuplicateName }
+pub enum RegistryError {
+    NegativeId,
+    EmptyName,
+    DuplicateId,
+    DuplicateName,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct PacketRegistry {
@@ -29,39 +51,109 @@ pub struct PacketRegistry {
     by_name: HashMap<(ConnectionState, PacketDirection, String), i32>,
 }
 impl PacketRegistry {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
     /// Packet identifiers verified for the first status/login milestone.
     pub fn status_protocol() -> Self {
         let mut r = Self::new();
         for p in [
-            PacketDescriptor::new(ConnectionState::Handshake, PacketDirection::Serverbound, 0, "handshake"),
-            PacketDescriptor::new(ConnectionState::Status, PacketDirection::Serverbound, 0, "status_request"),
-            PacketDescriptor::new(ConnectionState::Status, PacketDirection::Serverbound, 1, "ping_request"),
-            PacketDescriptor::new(ConnectionState::Status, PacketDirection::Clientbound, 0, "status_response"),
-            PacketDescriptor::new(ConnectionState::Status, PacketDirection::Clientbound, 1, "pong_response"),
-            PacketDescriptor::new(ConnectionState::Login, PacketDirection::Clientbound, 0, "login_disconnect"),
-        ] { r.register(p).expect("built-in packet IDs are unique"); }
+            PacketDescriptor::new(
+                ConnectionState::Handshake,
+                PacketDirection::Serverbound,
+                0,
+                "handshake",
+            ),
+            PacketDescriptor::new(
+                ConnectionState::Status,
+                PacketDirection::Serverbound,
+                0,
+                "status_request",
+            ),
+            PacketDescriptor::new(
+                ConnectionState::Status,
+                PacketDirection::Serverbound,
+                1,
+                "ping_request",
+            ),
+            PacketDescriptor::new(
+                ConnectionState::Status,
+                PacketDirection::Clientbound,
+                0,
+                "status_response",
+            ),
+            PacketDescriptor::new(
+                ConnectionState::Status,
+                PacketDirection::Clientbound,
+                1,
+                "pong_response",
+            ),
+            PacketDescriptor::new(
+                ConnectionState::Login,
+                PacketDirection::Clientbound,
+                0,
+                "login_disconnect",
+            ),
+        ] {
+            r.register(p).expect("built-in packet IDs are unique");
+        }
         r
     }
     pub fn register(&mut self, descriptor: PacketDescriptor) -> Result<(), RegistryError> {
-        if descriptor.id < 0 { return Err(RegistryError::NegativeId); }
-        if descriptor.name.trim().is_empty() { return Err(RegistryError::EmptyName); }
-        let key = PacketKey { state: descriptor.state, direction: descriptor.direction, id: descriptor.id };
-        let name_key = (descriptor.state, descriptor.direction, descriptor.name.clone());
-        if self.by_key.contains_key(&key) { return Err(RegistryError::DuplicateId); }
-        if self.by_name.contains_key(&name_key) { return Err(RegistryError::DuplicateName); }
+        if descriptor.id < 0 {
+            return Err(RegistryError::NegativeId);
+        }
+        if descriptor.name.trim().is_empty() {
+            return Err(RegistryError::EmptyName);
+        }
+        let key = PacketKey {
+            state: descriptor.state,
+            direction: descriptor.direction,
+            id: descriptor.id,
+        };
+        let name_key = (
+            descriptor.state,
+            descriptor.direction,
+            descriptor.name.clone(),
+        );
+        if self.by_key.contains_key(&key) {
+            return Err(RegistryError::DuplicateId);
+        }
+        if self.by_name.contains_key(&name_key) {
+            return Err(RegistryError::DuplicateName);
+        }
         self.by_name.insert(name_key, descriptor.id);
         self.by_key.insert(key, descriptor);
         Ok(())
     }
-    pub fn by_id(&self, state: ConnectionState, direction: PacketDirection, id: i32) -> Option<&PacketDescriptor> {
-        self.by_key.get(&PacketKey { state, direction, id })
+    pub fn by_id(
+        &self,
+        state: ConnectionState,
+        direction: PacketDirection,
+        id: i32,
+    ) -> Option<&PacketDescriptor> {
+        self.by_key.get(&PacketKey {
+            state,
+            direction,
+            id,
+        })
     }
-    pub fn by_name(&self, state: ConnectionState, direction: PacketDirection, name: &str) -> Option<i32> {
-        self.by_name.get(&(state, direction, name.to_owned())).copied()
+    pub fn by_name(
+        &self,
+        state: ConnectionState,
+        direction: PacketDirection,
+        name: &str,
+    ) -> Option<i32> {
+        self.by_name
+            .get(&(state, direction, name.to_owned()))
+            .copied()
     }
-    pub fn len(&self) -> usize { self.by_key.len() }
-    pub fn is_empty(&self) -> bool { self.by_key.is_empty() }
+    pub fn len(&self) -> usize {
+        self.by_key.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.by_key.is_empty()
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -69,19 +161,69 @@ mod tests {
     #[test]
     fn packet_ids_are_scoped_by_state_and_direction() {
         let r = PacketRegistry::status_protocol();
-        assert_eq!(r.by_name(ConnectionState::Handshake, PacketDirection::Serverbound, "handshake"), Some(0));
-        assert_eq!(r.by_name(ConnectionState::Status, PacketDirection::Clientbound, "status_response"), Some(0));
-        assert_eq!(r.by_id(ConnectionState::Status, PacketDirection::Serverbound, 1).unwrap().name, "ping_request");
-        assert!(r.by_id(ConnectionState::Login, PacketDirection::Serverbound, 1).is_none());
+        assert_eq!(
+            r.by_name(
+                ConnectionState::Handshake,
+                PacketDirection::Serverbound,
+                "handshake"
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            r.by_name(
+                ConnectionState::Status,
+                PacketDirection::Clientbound,
+                "status_response"
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            r.by_id(ConnectionState::Status, PacketDirection::Serverbound, 1)
+                .unwrap()
+                .name,
+            "ping_request"
+        );
+        assert!(r
+            .by_id(ConnectionState::Login, PacketDirection::Serverbound, 1)
+            .is_none());
     }
     #[test]
     fn duplicate_ids_names_and_invalid_descriptors_are_rejected() {
         let mut r = PacketRegistry::new();
-        let p = PacketDescriptor::new(ConnectionState::Login, PacketDirection::Serverbound, 1, "hello");
+        let p = PacketDescriptor::new(
+            ConnectionState::Login,
+            PacketDirection::Serverbound,
+            1,
+            "hello",
+        );
         r.register(p.clone()).unwrap();
         assert_eq!(r.register(p), Err(RegistryError::DuplicateId));
-        assert_eq!(r.register(PacketDescriptor::new(ConnectionState::Login, PacketDirection::Serverbound, 2, "hello")), Err(RegistryError::DuplicateName));
-        assert_eq!(r.register(PacketDescriptor::new(ConnectionState::Play, PacketDirection::Clientbound, -1, "bad")), Err(RegistryError::NegativeId));
-        assert_eq!(r.register(PacketDescriptor::new(ConnectionState::Play, PacketDirection::Clientbound, 3, " ")), Err(RegistryError::EmptyName));
+        assert_eq!(
+            r.register(PacketDescriptor::new(
+                ConnectionState::Login,
+                PacketDirection::Serverbound,
+                2,
+                "hello"
+            )),
+            Err(RegistryError::DuplicateName)
+        );
+        assert_eq!(
+            r.register(PacketDescriptor::new(
+                ConnectionState::Play,
+                PacketDirection::Clientbound,
+                -1,
+                "bad"
+            )),
+            Err(RegistryError::NegativeId)
+        );
+        assert_eq!(
+            r.register(PacketDescriptor::new(
+                ConnectionState::Play,
+                PacketDirection::Clientbound,
+                3,
+                " "
+            )),
+            Err(RegistryError::EmptyName)
+        );
     }
 }
