@@ -146,7 +146,7 @@ impl ClientEncryptionResponsePacket {
 
 /// Flags carried by ApplyOptionsPacket and LoginSuccessPacket in protocol 26.4.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ConnectionOptions(pub u8);
+pub struct ConnectionOptions(u8);
 impl ConnectionOptions {
     pub const ENCRYPTION: u8 = 0x01;
     pub const COMPRESSION: u8 = 0x02;
@@ -157,6 +157,7 @@ impl ConnectionOptions {
             Ok(Self(bits))
         }
     }
+    pub fn bits(self) -> u8 { self.0 }
     pub fn encryption(self) -> bool {
         self.0 & Self::ENCRYPTION != 0
     }
