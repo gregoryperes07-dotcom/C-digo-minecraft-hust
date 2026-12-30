@@ -12,13 +12,17 @@ pub mod registry;
 mod vanilla_registry;
 pub use compression::{CompressionConfig, CompressionError};
 pub use connection::{ConnectionMachine, Handshake, HandshakeIntent, StateError};
-pub use crypto::{derive_session_keys, x25519_public_key_from_x509, Aes128Cfb8, CryptoError, SessionKeys, X25519KeyPair};
+pub use crypto::{
+    derive_session_keys, x25519_public_key_from_x509, Aes128Cfb8, CryptoError, SessionKeys,
+    X25519KeyPair,
+};
 pub use frame::{FrameDecoder, FrameError, FrameIo};
 pub use packets::{
-    ApplyOptionsPacket, ClientConfigurationAckPacket, ClientEncryptionResponsePacket, ClientFinishConfigurationPacket,
-    ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
-    ConnectionOptions, EncryptionRequestPacket, FinishConfigurationPacket, GameProfile,
-    LoginDisconnectPacket, LoginSuccessPacket, PacketCodecError, PingPacket, ProfileProperty, StartConfigurationPacket,
-    SetCompressionPacket, StatusResponsePacket,
+    ApplyOptionsPacket, ClientConfigurationAckPacket, ClientEncryptionResponsePacket,
+    ClientFinishConfigurationPacket, ClientLoginAcknowledgedPacket, ClientLoginStartPacket,
+    ClientOptionsAppliedPacket, ConnectionOptions, EncryptionRequestPacket,
+    FinishConfigurationPacket, GameProfile, LoginDisconnectPacket, LoginSuccessPacket,
+    PacketCodecError, PingPacket, ProfileProperty, SetCompressionPacket, StartConfigurationPacket,
+    StatusResponsePacket,
 };
 pub use registry::{PacketDescriptor, PacketDirection, PacketRegistry, RegistryError};

@@ -157,7 +157,9 @@ impl ConnectionOptions {
             Ok(Self(bits))
         }
     }
-    pub fn bits(self) -> u8 { self.0 }
+    pub fn bits(self) -> u8 {
+        self.0
+    }
     pub fn encryption(self) -> bool {
         self.0 & Self::ENCRYPTION != 0
     }
@@ -334,9 +336,15 @@ impl StatusResponsePacket {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ClientLoginAcknowledgedPacket;
 impl ClientLoginAcknowledgedPacket {
-    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn encode(self) -> Vec<u8> {
+        Vec::new()
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
-        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+        if bytes.is_empty() {
+            Ok(Self)
+        } else {
+            Err(PacketCodecError::TrailingBytes)
+        }
     }
 }
 
@@ -344,9 +352,15 @@ impl ClientLoginAcknowledgedPacket {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ClientFinishConfigurationPacket;
 impl ClientFinishConfigurationPacket {
-    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn encode(self) -> Vec<u8> {
+        Vec::new()
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
-        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+        if bytes.is_empty() {
+            Ok(Self)
+        } else {
+            Err(PacketCodecError::TrailingBytes)
+        }
     }
 }
 
@@ -354,9 +368,15 @@ impl ClientFinishConfigurationPacket {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FinishConfigurationPacket;
 impl FinishConfigurationPacket {
-    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn encode(self) -> Vec<u8> {
+        Vec::new()
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
-        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+        if bytes.is_empty() {
+            Ok(Self)
+        } else {
+            Err(PacketCodecError::TrailingBytes)
+        }
     }
 }
 
@@ -364,9 +384,15 @@ impl FinishConfigurationPacket {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ClientConfigurationAckPacket;
 impl ClientConfigurationAckPacket {
-    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn encode(self) -> Vec<u8> {
+        Vec::new()
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
-        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+        if bytes.is_empty() {
+            Ok(Self)
+        } else {
+            Err(PacketCodecError::TrailingBytes)
+        }
     }
 }
 
@@ -374,23 +400,33 @@ impl ClientConfigurationAckPacket {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StartConfigurationPacket;
 impl StartConfigurationPacket {
-    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn encode(self) -> Vec<u8> {
+        Vec::new()
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
-        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+        if bytes.is_empty() {
+            Ok(Self)
+        } else {
+            Err(PacketCodecError::TrailingBytes)
+        }
     }
 }
 
 /// Clientbound login disconnect packet containing a JSON text component.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LoginDisconnectPacket { pub json_component: String }
+pub struct LoginDisconnectPacket {
+    pub json_component: String,
+}
 impl LoginDisconnectPacket {
     pub fn encode(&self) -> Result<Vec<u8>, PacketCodecError> {
-        let mut b=PacketBuffer::new(); b.try_write_string(&self.json_component)?; Ok(b.as_bytes().to_vec())
+        let mut b = PacketBuffer::new();
+        b.try_write_string(&self.json_component)?;
+        Ok(b.as_bytes().to_vec())
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
-        let mut b=PacketBuffer::from_bytes(bytes.to_vec());
-        let json_component=b.read_string(32767)?;
-        finish(&b,Self{json_component})
+        let mut b = PacketBuffer::from_bytes(bytes.to_vec());
+        let json_component = b.read_string(32767)?;
+        finish(&b, Self { json_component })
     }
 }
 
@@ -481,18 +517,41 @@ mod tests {
     }
     #[test]
     fn login_and_configuration_empty_packets_reject_payload_bytes() {
-        assert_eq!(ClientLoginAcknowledgedPacket::decode(&[]), Ok(ClientLoginAcknowledgedPacket));
-        assert_eq!(ClientFinishConfigurationPacket::decode(&[]), Ok(ClientFinishConfigurationPacket));
-        assert_eq!(FinishConfigurationPacket::decode(&[]), Ok(FinishConfigurationPacket));
-        assert_eq!(ClientLoginAcknowledgedPacket::decode(&[0]), Err(PacketCodecError::TrailingBytes));
-        assert_eq!(ClientConfigurationAckPacket::decode(&[]), Ok(ClientConfigurationAckPacket));
-        assert_eq!(StartConfigurationPacket::decode(&[]), Ok(StartConfigurationPacket));
+        assert_eq!(
+            ClientLoginAcknowledgedPacket::decode(&[]),
+            Ok(ClientLoginAcknowledgedPacket)
+        );
+        assert_eq!(
+            ClientFinishConfigurationPacket::decode(&[]),
+            Ok(ClientFinishConfigurationPacket)
+        );
+        assert_eq!(
+            FinishConfigurationPacket::decode(&[]),
+            Ok(FinishConfigurationPacket)
+        );
+        assert_eq!(
+            ClientLoginAcknowledgedPacket::decode(&[0]),
+            Err(PacketCodecError::TrailingBytes)
+        );
+        assert_eq!(
+            ClientConfigurationAckPacket::decode(&[]),
+            Ok(ClientConfigurationAckPacket)
+        );
+        assert_eq!(
+            StartConfigurationPacket::decode(&[]),
+            Ok(StartConfigurationPacket)
+        );
     }
 
     #[test]
     fn login_disconnect_component_round_trips() {
-        let packet=LoginDisconnectPacket{json_component:r#"{"text":"Login denied"}"#.into()};
-        assert_eq!(LoginDisconnectPacket::decode(&packet.encode().unwrap()).unwrap(),packet);
+        let packet = LoginDisconnectPacket {
+            json_component: r#"{"text":"Login denied"}"#.into(),
+        };
+        assert_eq!(
+            LoginDisconnectPacket::decode(&packet.encode().unwrap()).unwrap(),
+            packet
+        );
     }
 
     #[test]
