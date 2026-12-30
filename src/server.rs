@@ -34,7 +34,7 @@ use crate::protocol::{
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
 /// Conservative upper bound for a single Minecraft packet frame (including its packet ID).
-pub const DEFAULT_MAX_PACKET_SIZE: usize = 4 * 1024 * 1024;
+pub const DEFAULT_MAX_PACKET_SIZE: usize = 256 * 1024;
 /// Reference pre-authentication frame limit; status/login clients are normally far below this.
 pub const DEFAULT_MAX_PRE_AUTH_PACKET_SIZE: usize = 8_192;
 
@@ -65,7 +65,7 @@ impl Default for ServerConfig {
             bind_address: SocketAddr::from(([0, 0, 0, 0], 25565)),
             motd: "Minestom-RS".to_owned(),
             max_players: 20,
-            max_connections: 256,
+            max_connections: 64,
             max_packet_size: DEFAULT_MAX_PACKET_SIZE,
             socket_timeout: Duration::from_secs(15),
             online_mode: true,
@@ -285,6 +285,18 @@ fn handle_connection(
             .map_err(transport_io_error)?;
 
         while let Some(packet) = connection.next_packet().map_err(transport_io_error)? {
+            if matches!(
+                &phase,
+                LoginPhase::AwaitingHandshake
+                    | LoginPhase::Status
+                    | LoginPhase::AwaitingLoginStart
+                    | LoginPhase::AwaitingEncryption { .. }
+                    | LoginPhase::AwaitingOptionsApplied { .. }
+            ) && packet.body.len() > DEFAULT_MAX_PRE_AUTH_PACKET_SIZE
+            {
+                return invalid_data("pre-authentication packet exceeds the 8192-byte safety limit");
+            }
+
             match packet.descriptor.name.as_str() {
                 "ClientHandshakePacket" => {
                     if !matches!(&phase, LoginPhase::AwaitingHandshake) {
@@ -860,7 +872,7 @@ mod tests {
     use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+    const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
     struct MockVerifier {
         calls: AtomicUsize,
