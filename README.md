@@ -5,7 +5,7 @@ server framework, using the supplied `Minestom-2026.12.17a-26.4.1` source archiv
 as the first parity baseline.
 
 > **Current state: early development.** This is not a complete Minecraft server
-> and is not Mojang's Minecraft source code. The executable supports status/ping
+> and is not Mojang's Minecraft source code. The executable supports status/ping,
 > the 26.4.1 login/authentication handshake, and the first configuration
 > negotiation. It still disconnects after known-pack negotiation because the
 > vanilla registry snapshot, instances, and gameplay are not implemented.

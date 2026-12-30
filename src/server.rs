@@ -2,9 +2,9 @@
 //!
 //! The login path implements the 26.4.1 handshake, optional X25519/Mojang online
 //! authentication, offline profiles when explicitly enabled, and the negotiated
-//! encryption-option activation. Configuration begins with the upstream brand, feature, and known-pack exchange.
-//! Registry/world bootstrap is not faked until the versioned vanilla snapshot
-//! and playable instance are available.
+//! encryption-option activation. Configuration starts with the upstream
+//! brand, feature, and known-pack exchange. Registry/world bootstrap is not
+//! faked until the versioned vanilla snapshot and playable instance are available.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -902,6 +902,59 @@ mod tests {
         let disconnect =
             ConfigurationDisconnectPacket::decode(&body).expect("decode configuration component");
         assert!(disconnect.text.contains("registry snapshot is not bundled"));
+        worker.join().expect("server worker");
+        assert_eq!(sessions.len(), Ok(0));
+    }
+
+    #[test]
+    fn configuration_rejects_a_known_pack_the_server_did_not_request() {
+        let verifier = Arc::new(MockVerifier {
+            calls: AtomicUsize::new(0),
+            profile: AuthenticatedProfile::offline("PackPlayer", [3; 16]).unwrap(),
+        });
+        let runtime = runtime(false, Arc::new(X25519KeyPair::generate()), verifier);
+        let sessions = Arc::clone(&runtime.sessions);
+        let config = ServerConfig {
+            online_mode: false,
+            ..ServerConfig::default()
+        };
+        let (address, worker) = start_server(config, runtime);
+
+        let mut client = TcpStream::connect(address).expect("connect test client");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
+        send_handshake(&mut client, 2);
+        send_packet(&mut client, 0, &login_start("PackPlayer", [3; 16]))
+            .expect("send login start");
+
+        let (login_success_id, body) = read_packet(&mut client).expect("read login success");
+        assert_eq!(login_success_id, 2);
+        let success = LoginSuccessPacket::decode(&body).expect("decode login success");
+        assert_eq!(success.profile.name, "PackPlayer");
+
+        send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
+        assert_eq!(read_packet(&mut client).unwrap().0, 1);
+        assert_eq!(read_packet(&mut client).unwrap().0, 13);
+        assert_eq!(read_packet(&mut client).unwrap().0, 15);
+
+        let unrequested = ClientSelectKnownPacksPacket {
+            entries: vec![KnownPackEntry {
+                namespace: "minecraft".to_owned(),
+                id: "unrequested".to_owned(),
+                version: MINECRAFT_VERSION.to_owned(),
+            }],
+        }
+        .encode()
+        .expect("encode unrequested pack response");
+        send_packet(&mut client, 7, &unrequested).expect("send unrequested pack response");
+
+        let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
+        assert_eq!(disconnect_id, 2);
+        let disconnect =
+            ConfigurationDisconnectPacket::decode(&body).expect("decode config disconnect");
+        assert!(disconnect.text.contains("server did not request"));
+
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
     }
