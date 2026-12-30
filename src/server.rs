@@ -19,7 +19,6 @@ use crate::auth::{
     authenticate_online, AuthError, AuthenticatedProfile, MojangSessionServer, PlayerRegistry,
     SessionVerifier,
 };
-#[cfg(test)]
 use crate::network::PacketBuffer;
 #[cfg(test)]
 use crate::protocol::FrameIo;

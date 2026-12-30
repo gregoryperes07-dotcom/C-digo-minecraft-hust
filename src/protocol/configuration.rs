@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use crate::network::{PacketBuffer, ProtocolError};
+use crate::network::PacketBuffer;
 use crate::protocol::PacketCodecError;
 
 const MAX_STRING_BYTES: usize = 32_767;
