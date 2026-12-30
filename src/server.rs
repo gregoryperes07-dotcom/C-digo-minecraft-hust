@@ -416,5 +416,4 @@ mod tests {
         assert_eq!(disconnect.remaining(), 0);
         worker.join().expect("server worker");
     }
-
 }
