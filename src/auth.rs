@@ -10,6 +10,7 @@ use reqwest::blocking::Client;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::io::Read;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ const SESSION_SERVER_HAS_JOINED: &str =
     "https://sessionserver.mojang.com/session/minecraft/hasJoined";
 const MAX_PROFILE_PROPERTIES: usize = 1024;
 const MAX_PROPERTY_FIELD_BYTES: usize = 32_767;
+const MAX_SESSION_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Authentication and player-session errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -227,10 +229,25 @@ impl SessionVerifier for MojangSessionServer {
             .map_err(|error| AuthError::RequestFailed(error.to_string()))?;
         match response.status() {
             StatusCode::OK => {
-                let response: MojangJoinedProfile = response
-                    .json()
+                let mut response = response;
+                if response
+                    .content_length()
+                    .is_some_and(|length| length > MAX_SESSION_RESPONSE_BYTES)
+                {
+                    return Err(AuthError::InvalidProfile);
+                }
+                let mut body = Vec::new();
+                response
+                    .by_ref()
+                    .take(MAX_SESSION_RESPONSE_BYTES + 1)
+                    .read_to_end(&mut body)
+                    .map_err(|error| AuthError::RequestFailed(error.to_string()))?;
+                if body.len() as u64 > MAX_SESSION_RESPONSE_BYTES {
+                    return Err(AuthError::InvalidProfile);
+                }
+                let profile: MojangJoinedProfile = serde_json::from_slice(&body)
                     .map_err(|_| AuthError::InvalidProfile)?;
-                profile_from_response(username, response)
+                profile_from_response(username, profile)
             }
             StatusCode::NO_CONTENT => Err(AuthError::Unauthenticated),
             StatusCode::TOO_MANY_REQUESTS => Err(AuthError::RateLimited),
@@ -238,6 +255,32 @@ impl SessionVerifier for MojangSessionServer {
             status => Err(AuthError::HttpStatus(status.as_u16())),
         }
     }
+}
+
+fn validate_profile(
+    profile: &AuthenticatedProfile,
+    expected_username: Option<&str>,
+) -> Result<(), AuthError> {
+    validate_username(&profile.name)?;
+    if expected_username.is_some_and(|expected| !profile.name.eq_ignore_ascii_case(expected)) {
+        return Err(AuthError::InvalidProfile);
+    }
+    if profile.properties.len() > MAX_PROFILE_PROPERTIES {
+        return Err(AuthError::TooManyProperties);
+    }
+    for property in &profile.properties {
+        if property.name.is_empty()
+            || property.name.len() > MAX_PROPERTY_FIELD_BYTES
+            || property.value.len() > MAX_PROPERTY_FIELD_BYTES
+            || property
+                .signature
+                .as_ref()
+                .is_some_and(|signature| signature.len() > MAX_PROPERTY_FIELD_BYTES)
+        {
+            return Err(AuthError::InvalidProperty);
+        }
+    }
+    Ok(())
 }
 
 fn profile_from_response(
@@ -271,11 +314,13 @@ fn profile_from_response(
         });
     }
 
-    Ok(AuthenticatedProfile {
+    let profile = AuthenticatedProfile {
         uuid: parse_profile_uuid(&response.id)?,
         name: response.name,
         properties,
-    })
+    };
+    validate_profile(&profile, Some(requested_username))?;
+    Ok(profile)
 }
 
 /// Verifies the 26.4 key-exchange signature and then checks the Mojang session.
@@ -295,12 +340,7 @@ pub fn authenticate_online(
     }
 
     let profile = verifier.has_joined(username, &keys.authentication_digest, client_ip)?;
-    validate_username(&profile.name)?;
-    if !profile.name.eq_ignore_ascii_case(username)
-        || profile.properties.len() > MAX_PROFILE_PROPERTIES
-    {
-        return Err(AuthError::InvalidProfile);
-    }
+    validate_profile(&profile, Some(username))?;
     Ok(profile)
 }
 
@@ -310,6 +350,7 @@ struct RegistryState {
 }
 
 /// A registered player session, retained until the connection is removed.
+#[derive(Debug)]
 pub struct PlayerSession {
     profile: AuthenticatedProfile,
     connected_at: Instant,
@@ -350,10 +391,7 @@ impl PlayerRegistry {
         &self,
         profile: AuthenticatedProfile,
     ) -> Result<Arc<PlayerSession>, AuthError> {
-        validate_username(&profile.name)?;
-        if profile.properties.len() > MAX_PROFILE_PROPERTIES {
-            return Err(AuthError::TooManyProperties);
-        }
+        validate_profile(&profile, None)?;
 
         let normalized_name = profile.name.to_ascii_lowercase();
         let mut state = self.state.write().map_err(|_| AuthError::RegistryPoisoned)?;
@@ -543,7 +581,8 @@ mod tests {
             .collect();
         let successes = workers
             .into_iter()
-            .filter(|worker| worker.join().expect("worker must not panic"))
+            .map(|worker| worker.join().expect("worker must not panic"))
+            .filter(|success| *success)
             .count();
         assert_eq!(successes, 1);
         assert_eq!(registry.len(), Ok(1));
