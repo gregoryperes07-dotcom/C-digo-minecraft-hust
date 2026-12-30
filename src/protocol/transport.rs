@@ -196,7 +196,7 @@ impl ProtocolConnection {
             .by_id(self.inbound_state.state(), direction, id)
             .cloned()
             .ok_or(TransportError::UnknownPacket {
-                state: self.state(),
+                state: self.inbound_state.state(),
                 direction,
                 id,
             })?;
