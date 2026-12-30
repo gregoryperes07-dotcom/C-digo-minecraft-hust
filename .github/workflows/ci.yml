@@ -1,5 +1,9 @@
 name: Rust CI
 
+concurrency:
+  group: rust-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, "port/**"]
@@ -24,7 +28,7 @@ jobs:
         run: cargo generate-lockfile
       - name: Format Rust sources
         run: cargo fmt --all
-      - name: Commit rustfmt changes on pushes to main
+      - name: Commit rustfmt and lockfile changes on pushes
         if: github.event_name == 'push'
         run: |
           git config user.name "github-actions[bot]"
