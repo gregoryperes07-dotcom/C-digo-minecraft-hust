@@ -4,6 +4,7 @@ use aes::Aes128;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use subtle::ConstantTimeEq;
 use rand_core::OsRng;
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -101,6 +102,15 @@ pub struct SessionKeys {
     pub encrypt: Aes128Cfb8,
     /// Stateful client-to-server AES-128-CFB8 stream.
     pub decrypt: Aes128Cfb8,
+}
+impl SessionKeys {
+    /// Compares the client response signature in constant time.
+    pub fn verify_client_signature(&self, received: &[u8]) -> bool {
+        if received.len() != self.signature.len() {
+            return false;
+        }
+        bool::from(self.signature.as_slice().ct_eq(received))
+    }
 }
 
 /// Derives the 26.4 X25519/HKDF/HMAC/AES connection keys from the pinned Minestom algorithm.
@@ -294,6 +304,10 @@ mod tests {
         assert_eq!(first.signature, second.signature);
         assert_eq!(first.authentication_digest, second.authentication_digest);
         assert_eq!(first.authentication_digest.len(), 40);
+        assert!(first.verify_client_signature(&first.signature));
+        let mut wrong_signature = first.signature;
+        wrong_signature[0] ^= 1;
+        assert!(!first.verify_client_signature(&wrong_signature));
         assert!(first.authentication_digest.chars().all(|c| c.is_ascii_digit() || ('A'..='V').contains(&c)));
     }
 
