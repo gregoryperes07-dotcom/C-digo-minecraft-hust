@@ -255,7 +255,7 @@ impl LoginSuccessPacket {
             return Err(PacketCodecError::InvalidField);
         }
         let count = b.read_varint()?;
-        if count < 0 || count > 1024 {
+        if !(0..=1024).contains(&count) {
             return Err(PacketCodecError::TooManyProperties);
         }
         let mut properties = Vec::with_capacity(count as usize);
