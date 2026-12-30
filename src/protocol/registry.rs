@@ -202,21 +202,71 @@ mod tests {
         let r = PacketRegistry::vanilla_26_4_1();
         assert_eq!(r.len(), 264);
         let cases = [
-            (ConnectionState::Handshake, PacketDirection::Serverbound, 0, "ClientHandshakePacket"),
-            (ConnectionState::Login, PacketDirection::Serverbound, 0, "ClientLoginStartPacket"),
-            (ConnectionState::Login, PacketDirection::Serverbound, 5, "ClientOptionsAppliedPacket"),
-            (ConnectionState::Login, PacketDirection::Clientbound, 1, "EncryptionRequestPacket"),
-            (ConnectionState::Login, PacketDirection::Clientbound, 6, "ApplyOptionsPacket"),
-            (ConnectionState::Configuration, PacketDirection::Serverbound, 3, "ClientFinishConfigurationPacket"),
-            (ConnectionState::Configuration, PacketDirection::Clientbound, 21, "DeclareCommandsPacket"),
-            (ConnectionState::Play, PacketDirection::Serverbound, 68, "ClientCustomClickActionPacket"),
-            (ConnectionState::Play, PacketDirection::Clientbound, 144, "ShowDialogPacket"),
+            (
+                ConnectionState::Handshake,
+                PacketDirection::Serverbound,
+                0,
+                "ClientHandshakePacket",
+            ),
+            (
+                ConnectionState::Login,
+                PacketDirection::Serverbound,
+                0,
+                "ClientLoginStartPacket",
+            ),
+            (
+                ConnectionState::Login,
+                PacketDirection::Serverbound,
+                5,
+                "ClientOptionsAppliedPacket",
+            ),
+            (
+                ConnectionState::Login,
+                PacketDirection::Clientbound,
+                1,
+                "EncryptionRequestPacket",
+            ),
+            (
+                ConnectionState::Login,
+                PacketDirection::Clientbound,
+                6,
+                "ApplyOptionsPacket",
+            ),
+            (
+                ConnectionState::Configuration,
+                PacketDirection::Serverbound,
+                3,
+                "ClientFinishConfigurationPacket",
+            ),
+            (
+                ConnectionState::Configuration,
+                PacketDirection::Clientbound,
+                21,
+                "DeclareCommandsPacket",
+            ),
+            (
+                ConnectionState::Play,
+                PacketDirection::Serverbound,
+                68,
+                "ClientCustomClickActionPacket",
+            ),
+            (
+                ConnectionState::Play,
+                PacketDirection::Clientbound,
+                144,
+                "ShowDialogPacket",
+            ),
         ];
         for (state, direction, id, name) in cases {
-            assert_eq!(r.by_id(state, direction, id).map(|p| p.name.as_str()), Some(name));
+            assert_eq!(
+                r.by_id(state, direction, id).map(|p| p.name.as_str()),
+                Some(name)
+            );
             assert_eq!(r.by_name(state, direction, name), Some(id));
         }
-        assert!(r.by_id(ConnectionState::Handshake, PacketDirection::Clientbound, 0).is_none());
+        assert!(r
+            .by_id(ConnectionState::Handshake, PacketDirection::Clientbound, 0)
+            .is_none());
     }
 
     #[test]
