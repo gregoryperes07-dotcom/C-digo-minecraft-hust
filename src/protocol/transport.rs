@@ -179,7 +179,6 @@ impl ProtocolConnection {
 mod tests {
     use super::*;
     use crate::network::PacketBuffer;
-    use std::time::Duration;
 
     fn handshake_payload(intent: i32) -> Vec<u8> {
         let mut b=PacketBuffer::new();
@@ -204,11 +203,14 @@ mod tests {
         server.feed(&request).unwrap();
         let decoded=server.next_packet().unwrap().unwrap();
         assert_eq!(decoded.descriptor.name,"StatusRequestPacket");
-        let response=server.encode_packet("ResponsePacket",br#"{"version":{"name":"26.4.1","protocol":779}}"#).unwrap();
+        let status_body = crate::protocol::StatusResponsePacket {
+            json_response: r#"{"version":{"name":"26.4.1","protocol":779}}"#.into(),
+        }.encode().unwrap();
+        let response=server.encode_packet("ResponsePacket",&status_body).unwrap();
         client.feed(&response).unwrap();
         let decoded=client.next_packet().unwrap().unwrap();
         assert_eq!(decoded.descriptor.name,"ResponsePacket");
-        assert_eq!(decoded.body,br#"{"version":{"name":"26.4.1","protocol":779}}"#);
+        assert_eq!(decoded.body,status_body);
     }
 
     #[test]
