@@ -5,7 +5,7 @@
 //! ClientPingRequestPacket, ResponsePacket, PingResponsePacket, and
 //! LoginDisconnectPacket. Login is rejected until its state machine is ported.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
