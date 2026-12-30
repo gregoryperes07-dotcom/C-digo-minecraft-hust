@@ -72,7 +72,8 @@ pub struct DecodedPacket {
 /// Stateful Minecraft protocol pipeline for one TCP connection.
 pub struct ProtocolConnection {
     role: ProtocolRole,
-    state: ConnectionMachine,
+    inbound_state: ConnectionMachine,
+    outbound_state: ConnectionMachine,
     registry: PacketRegistry,
     frames: FrameDecoder,
     maximum_frame: usize,
@@ -90,7 +91,8 @@ impl ProtocolConnection {
     pub fn new(role: ProtocolRole, maximum_frame: usize, registry: PacketRegistry) -> Self {
         Self {
             role,
-            state: ConnectionMachine::new(),
+            inbound_state: ConnectionMachine::new(),
+            outbound_state: ConnectionMachine::new(),
             registry,
             frames: FrameDecoder::new(maximum_frame),
             maximum_frame,
@@ -102,24 +104,36 @@ impl ProtocolConnection {
 
     /// Current protocol state.
     pub fn state(&self) -> ConnectionState {
-        self.state.state()
+        self.inbound_state.state()
+    }
+
+    /// Current protocol state for packets sent by this endpoint.
+    pub fn outbound_state(&self) -> ConnectionState {
+        self.outbound_state.state()
     }
 
     /// Accepts the initial handshake and enters status or login.
     pub fn accept_handshake(&mut self, payload: &[u8]) -> Result<(), TransportError> {
-        self.state.accept_handshake(payload)?;
+        self.inbound_state.accept_handshake(payload)?;
+        self.outbound_state.accept_handshake(payload)?;
         Ok(())
     }
 
     /// Applies a state transition triggered by a decoded serverbound packet.
     pub fn apply_client_packet_state(&mut self, packet_name: &str) -> Result<(), TransportError> {
-        self.state.apply_client_packet_state(packet_name)?;
+        match self.role {
+            ProtocolRole::Server => self.inbound_state.apply_client_packet_state(packet_name)?,
+            ProtocolRole::Client => self.outbound_state.apply_client_packet_state(packet_name)?,
+        }
         Ok(())
     }
 
     /// Applies a state transition triggered by a decoded clientbound packet.
     pub fn apply_server_packet_state(&mut self, packet_name: &str) -> Result<(), TransportError> {
-        self.state.apply_server_packet_state(packet_name)?;
+        match self.role {
+            ProtocolRole::Server => self.outbound_state.apply_server_packet_state(packet_name)?,
+            ProtocolRole::Client => self.inbound_state.apply_server_packet_state(packet_name)?,
+        }
         Ok(())
     }
 
@@ -179,7 +193,7 @@ impl ProtocolConnection {
         let direction = self.inbound_direction();
         let descriptor = self
             .registry
-            .by_id(self.state(), direction, id)
+            .by_id(self.inbound_state.state(), direction, id)
             .cloned()
             .ok_or(TransportError::UnknownPacket {
                 state: self.state(),
@@ -189,10 +203,11 @@ impl ProtocolConnection {
         let body = buffer.as_bytes()[buffer.read_index()..].to_vec();
         match self.role {
             ProtocolRole::Server if descriptor.name == "ClientHandshakePacket" => {
-                self.state.accept_handshake(&body)?;
+                self.inbound_state.accept_handshake(&body)?;
+                self.outbound_state.accept_handshake(&body)?;
             }
-            ProtocolRole::Server => self.state.apply_client_packet_state(&descriptor.name)?,
-            ProtocolRole::Client => self.state.apply_server_packet_state(&descriptor.name)?,
+            ProtocolRole::Server => self.inbound_state.apply_client_packet_state(&descriptor.name)?,
+            ProtocolRole::Client => self.inbound_state.apply_server_packet_state(&descriptor.name)?,
         }
         Ok(Some(DecodedPacket { descriptor, body }))
     }
@@ -203,7 +218,7 @@ impl ProtocolConnection {
         packet_name: &str,
         body: &[u8],
     ) -> Result<Vec<u8>, TransportError> {
-        let state = self.state();
+        let state = self.outbound_state.state();
         let direction = self.outbound_direction();
         let id = self
             .registry
@@ -228,10 +243,11 @@ impl ProtocolConnection {
         }
         match self.role {
             ProtocolRole::Client if packet_name == "ClientHandshakePacket" => {
-                self.state.accept_handshake(body)?;
+                self.inbound_state.accept_handshake(body)?;
+                self.outbound_state.accept_handshake(body)?;
             }
-            ProtocolRole::Client => self.state.apply_client_packet_state(packet_name)?,
-            ProtocolRole::Server => self.state.apply_server_packet_state(packet_name)?,
+            ProtocolRole::Client => self.outbound_state.apply_client_packet_state(packet_name)?,
+            ProtocolRole::Server => self.outbound_state.apply_server_packet_state(packet_name)?,
         }
         Ok(frame)
     }
