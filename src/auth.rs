@@ -139,7 +139,11 @@ pub fn parse_profile_uuid(value: &str) -> Result<[u8; 16], AuthError> {
     let compact: Vec<u8> = bytes.iter().copied().filter(|byte| *byte != b'-').collect();
 
     let mut uuid = [0_u8; 16];
-    for (index, chunk) in compact.chunks_exact(2).enumerate() {
+    let (chunks, remainder) = compact.as_slice().as_chunks::<2>();
+    if !remainder.is_empty() || chunks.len() != 16 {
+        return Err(AuthError::InvalidProfile);
+    }
+    for (index, chunk) in chunks.iter().enumerate() {
         let high = (chunk[0] as char)
             .to_digit(16)
             .ok_or(AuthError::InvalidProfile)?;
