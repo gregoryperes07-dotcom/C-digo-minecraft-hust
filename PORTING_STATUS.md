@@ -11,8 +11,13 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Area | Status | Notes |
 |---|---|---|
 | Coordinates | Partial | Position primitives, block/chunk/region addressing, packing, section alignment, and coordinate hashes. Full `Point`, `Vec`, `Area`, and `BlockVec` APIs remain incomplete. |
-| Packet buffer | Partial | VarInt/VarLong, primitive big-endian values, strings, bounds checking. NBT, components, and the full `NetworkBuffer` type system remain unported. |
-| TCP and handshake | Initial | TCP accept loop, handshake parsing, status response, ping/pong, configured frame cap and timeouts. Compression, encryption, full packet registries, and all login/play packet flows remain unported. |
+| Packet buffer | Partial | Primitive codecs, strict VarInt/VarLong overflow checks, strings, and bounds checking. NBT, components, and the complete typed `NetworkBuffer` API remain unported. |
+| TCP framing | Implemented foundation | Bounded length-prefixed frames, incremental fragmented/coalesced TCP decoder, strict frame-length validation, and synchronous stream helpers. |
+| Compression | Implemented foundation | Minecraft zlib envelope, compression threshold rules, maximum uncompressed size, exact decompressed-length and trailing-data validation. |
+| Packet registry | Foundation | Registry keyed by protocol state, direction, and packet ID; currently contains the verified handshake/status/ping/login-disconnect IDs only. Generated configuration/play packet tables remain unported. |
+| Connection state | Foundation | Handshake parsing, status/login/transfer intent, connection properties, and validated Login → Configuration → Play transitions. Full login handlers and packet dispatch remain unported. |
+| Cryptography | Primitive layer | X25519 key agreement and AES-128-CFB8 stream primitive with tests. Mojang session authentication, the 26.4 encryption request/response packet codecs, and activation timing are not integrated yet. |
+| TCP server | Initial | TCP accept loop, status response, ping/pong, configured frame cap and timeouts. Login still receives a deliberate disconnect; no playable session yet. |
 | World / instance | Bootstrap only | Block-to-chunk/section/region addressing only. No chunks, block palettes, lighting, generators, instances, or Anvil persistence. |
 | Entity, event, command | Not started | Full APIs and behavior remain. |
 | Item, inventory, recipe, loot | Not started | Full gameplay behavior remains. |
