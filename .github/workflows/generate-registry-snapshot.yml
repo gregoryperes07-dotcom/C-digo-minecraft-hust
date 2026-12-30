@@ -77,7 +77,23 @@ jobs:
             exit 0
           fi
           git commit -m "data: add upstream Minecraft 26.4.1 registry and flat-world snapshot"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          # Rust CI may auto-commit rustfmt/Cargo.lock while this job runs.
+          # Rebase this data-only commit on the latest branch instead of force-pushing.
+          pushed=false
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              pushed=true
+              break
+            fi
+            git rebase --abort || true
+            sleep "$((attempt * 2))"
+          done
+          if [ "$pushed" != true ]; then
+            echo "Could not publish version-pinned snapshots after five safe retries." >&2
+            exit 1
+          fi
       - name: Upload generated protocol snapshot
         uses: actions/upload-artifact@v4
         with:
