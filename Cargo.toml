@@ -1,0 +1,18 @@
+[package]
+name = "minestom-rs"
+version = "0.2.0"
+edition = "2021"
+description = "Incremental Rust reimplementation of the Minestom Minecraft server framework"
+license = "Apache-2.0"
+readme = "README.md"
+
+[lib]
+name = "minestom_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "minestom-rs"
+path = "src/main.rs"
+
+[features]
+default = []
