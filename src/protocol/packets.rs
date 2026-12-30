@@ -359,6 +359,26 @@ impl FinishConfigurationPacket {
     }
 }
 
+/// Serverbound acknowledgement to enter the configuration state from play.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ClientConfigurationAckPacket;
+impl ClientConfigurationAckPacket {
+    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+    }
+}
+
+/// Clientbound packet that starts a new configuration phase from play.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct StartConfigurationPacket;
+impl StartConfigurationPacket {
+    pub fn encode(self) -> Vec<u8> { Vec::new() }
+    pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.is_empty() { Ok(Self) } else { Err(PacketCodecError::TrailingBytes) }
+    }
+}
+
 /// Clientbound login disconnect packet containing a JSON text component.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoginDisconnectPacket { pub json_component: String }
