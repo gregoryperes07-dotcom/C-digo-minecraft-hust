@@ -34,7 +34,9 @@ impl X25519KeyPair {
 
     /// Returns the standard X.509 SubjectPublicKeyInfo encoding used by Minestom 26.4 packets.
     pub fn public_key_x509(&self) -> Vec<u8> {
-        const PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+        const PREFIX: [u8; 12] = [
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+        ];
         let mut encoded = Vec::with_capacity(44);
         encoded.extend_from_slice(&PREFIX);
         encoded.extend_from_slice(&self.public.to_bytes());
@@ -86,7 +88,9 @@ impl Aes128Cfb8 {
 
 /// Parses the exact X.509 SubjectPublicKeyInfo representation used for X25519.
 pub fn x25519_public_key_from_x509(encoded: &[u8]) -> Result<[u8; 32], CryptoError> {
-    const PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+    const PREFIX: [u8; 12] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+    ];
     if encoded.len() != 44 || encoded[..12] != PREFIX {
         return Err(CryptoError::InvalidX509PublicKey);
     }
@@ -112,9 +116,18 @@ mod tests {
         let alice = X25519KeyPair::generate();
         let bob = X25519KeyPair::generate();
         let encoded = bob.public_key_x509();
-        assert_eq!(x25519_public_key_from_x509(&encoded).unwrap(), bob.public_key());
-        assert_eq!(alice.derive_shared_secret_x509(&encoded).unwrap(), bob.derive_shared_secret(alice.public_key()).unwrap());
-        assert_eq!(x25519_public_key_from_x509(&encoded[..43]), Err(CryptoError::InvalidX509PublicKey));
+        assert_eq!(
+            x25519_public_key_from_x509(&encoded).unwrap(),
+            bob.public_key()
+        );
+        assert_eq!(
+            alice.derive_shared_secret_x509(&encoded).unwrap(),
+            bob.derive_shared_secret(alice.public_key()).unwrap()
+        );
+        assert_eq!(
+            x25519_public_key_from_x509(&encoded[..43]),
+            Err(CryptoError::InvalidX509PublicKey)
+        );
     }
 
     #[test]
