@@ -25,12 +25,13 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Threading, timer, snapshot | Not started | Scheduler, tick loop, concurrency model, and snapshots remain. |
 | Tests and benchmarks | Partial | Rust unit/integration tests and GitHub Actions CI are present; upstream parity and Minecraft-client compatibility suites remain. |
 
-## Verification limitations
+## Verification
 
-The development container does not have `rustc` or `cargo`, so the Rust code has
-not been compiled locally. GitHub Actions is configured to run `cargo fmt`,
-`cargo test`, and `cargo clippy` on pushes. The first successful Actions run is
-still required before claiming a green CI build.
+The development container does not have `rustc` or `cargo`, so validation is
+performed by GitHub Actions. The CI workflow generates and commits
+`Cargo.lock`, runs rustfmt, executes debug and optimized release test suites,
+and runs Clippy with warnings denied. A module milestone is accepted only after
+the final pull-request head has a green run.
 
 ## Known intentional limitation
 
