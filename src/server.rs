@@ -925,8 +925,7 @@ mod tests {
             .set_read_timeout(Some(TEST_TIMEOUT))
             .expect("set timeout");
         send_handshake(&mut client, 2);
-        send_packet(&mut client, 0, &login_start("PackPlayer", [3; 16]))
-            .expect("send login start");
+        send_packet(&mut client, 0, &login_start("PackPlayer", [3; 16])).expect("send login start");
 
         let (login_success_id, body) = read_packet(&mut client).expect("read login success");
         assert_eq!(login_success_id, 2);
