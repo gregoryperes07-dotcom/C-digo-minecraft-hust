@@ -1,0 +1,70 @@
+name: Generate Minestom 26.4.1 protocol snapshot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["port/module-4-configuration-bootstrap"]
+    paths:
+      - "tools/RegistrySnapshotExporter.java"
+      - ".github/workflows/generate-registry-snapshot.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this project
+        uses: actions/checkout@v5
+      - name: Checkout pinned Minestom source
+        uses: actions/checkout@v5
+        with:
+          repository: Minestom/Minestom
+          ref: 2026.12.17a-26.4.1
+          path: upstream
+      - name: Install Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Install exporter into upstream demo source set
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tools/RegistrySnapshotExporter.java upstream/demo/src/main/java/net/minestom/demo/RegistrySnapshotExporter.java
+          cat >> upstream/demo/build.gradle.kts <<'GRADLE'
+
+          tasks.register<JavaExec>("exportProtocolSnapshot") {
+              group = "verification"
+              description = "Exports exact Minestom 26.4.1 configuration and flat-world packets."
+              dependsOn(tasks.named("classes"))
+              classpath = sourceSets["main"].runtimeClasspath
+              mainClass.set("net.minestom.demo.RegistrySnapshotExporter")
+              args = listOf(System.getenv("SNAPSHOT_OUTPUT") ?: "build/protocol-snapshot")
+          }
+          GRADLE
+      - name: Generate exact registry and world payloads
+        working-directory: upstream
+        env:
+          SNAPSHOT_OUTPUT: $ + "{{ github.workspace }}/generated"
+          JAVA_VERSION: "25"
+        run: ./gradlew :demo:exportProtocolSnapshot --no-daemon --stacktrace
+      - name: Verify generated files and print manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s generated/registry-snapshot-26.4.1.bin
+          test -s generated/flat-world-bootstrap-26.4.1.bin
+          test -s generated/snapshot-manifest.json
+          cat generated/snapshot-manifest.json
+          sha256sum generated/*.bin
+      - name: Upload generated protocol snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: minestom-rs-protocol-snapshot-26.4.1
+          path: generated/*
+          if-no-files-found: error
+          retention-days: 7
