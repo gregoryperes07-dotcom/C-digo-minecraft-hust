@@ -7,7 +7,7 @@ use crate::network::{PacketBuffer, ProtocolError};
 pub struct CompressionConfig { pub threshold: usize, pub maximum_uncompressed_size: usize }
 impl CompressionConfig {
     pub fn new(threshold: usize, maximum_uncompressed_size: usize) -> Result<Self, CompressionError> {
-        if threshold == 0 || threshold > maximum_uncompressed_size || maximum_uncompressed_size > i32::MAX as usize {
+        if threshold > maximum_uncompressed_size || maximum_uncompressed_size == 0 || maximum_uncompressed_size > i32::MAX as usize {
             return Err(CompressionError::InvalidConfiguration);
         }
         Ok(Self { threshold, maximum_uncompressed_size })
@@ -76,7 +76,9 @@ mod tests {
         assert_eq!(c.decode(small.as_bytes()), Err(CompressionError::ThresholdViolation));
         let mut large = PacketBuffer::new(); large.write_varint(4097); large.write_bytes(&[1]);
         assert_eq!(c.decode(large.as_bytes()), Err(CompressionError::LengthOutOfRange));
-        assert_eq!(CompressionConfig::new(0, 100), Err(CompressionError::InvalidConfiguration));
+        let zero_threshold = CompressionConfig::new(0, 100).unwrap();
+        let bytes = zero_threshold.encode(b"always compressed").unwrap();
+        assert_eq!(zero_threshold.decode(&bytes).unwrap(), b"always compressed");
     }
     #[test]
     fn rejects_truncated_and_trailing_zlib_streams() {
