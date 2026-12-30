@@ -21,25 +21,53 @@ const MAX_NBT_NODES: usize = 1_000_000;
 const MAX_STRING_BYTES: usize = 32_767;
 
 const EXPECTED_REGISTRIES: [&str; 32] = [
-    "minecraft:chat_type", "minecraft:worldgen/biome", "minecraft:dialog",
-    "minecraft:damage_type", "minecraft:trim_material", "minecraft:trim_pattern",
-    "minecraft:banner_pattern", "minecraft:enchantment", "minecraft:painting_variant",
-    "minecraft:jukebox_song", "minecraft:instrument", "minecraft:wolf_variant",
-    "minecraft:wolf_sound_variant", "minecraft:cat_variant", "minecraft:cat_sound_variant",
-    "minecraft:chicken_variant", "minecraft:chicken_sound_variant", "minecraft:cow_variant",
-    "minecraft:cow_sound_variant", "minecraft:frog_variant", "minecraft:pig_variant",
-    "minecraft:pig_sound_variant", "minecraft:zombie_nautilus_variant",
-    "minecraft:world_clock", "minecraft:timeline", "minecraft:dimension_type",
-    "minecraft:sulfur_cube_archetype", "minecraft:decorated_pot_pattern",
-    "minecraft:block_transformer", "minecraft:worldgen/block_state_provider",
-    "minecraft:block_sound_set", "minecraft:dispense_behavior",
+    "minecraft:chat_type",
+    "minecraft:worldgen/biome",
+    "minecraft:dialog",
+    "minecraft:damage_type",
+    "minecraft:trim_material",
+    "minecraft:trim_pattern",
+    "minecraft:banner_pattern",
+    "minecraft:enchantment",
+    "minecraft:painting_variant",
+    "minecraft:jukebox_song",
+    "minecraft:instrument",
+    "minecraft:wolf_variant",
+    "minecraft:wolf_sound_variant",
+    "minecraft:cat_variant",
+    "minecraft:cat_sound_variant",
+    "minecraft:chicken_variant",
+    "minecraft:chicken_sound_variant",
+    "minecraft:cow_variant",
+    "minecraft:cow_sound_variant",
+    "minecraft:frog_variant",
+    "minecraft:pig_variant",
+    "minecraft:pig_sound_variant",
+    "minecraft:zombie_nautilus_variant",
+    "minecraft:world_clock",
+    "minecraft:timeline",
+    "minecraft:dimension_type",
+    "minecraft:sulfur_cube_archetype",
+    "minecraft:decorated_pot_pattern",
+    "minecraft:block_transformer",
+    "minecraft:worldgen/block_state_provider",
+    "minecraft:block_sound_set",
+    "minecraft:dispense_behavior",
 ];
 
 const REQUIRED_PLAY_TEMPLATES: [&str; 12] = [
-    "JoinGamePacket", "JoinGamePacketOffline", "ServerDifficultyPacket",
-    "SpawnPositionPacket", "PlayerAbilitiesPacket", "UpdateViewDistancePacket",
-    "PlayerPositionAndLookPacket", "ChangeGameStatePacket", "UpdateViewPositionPacket",
-    "ChunkBatchStartPacket", "ChunkDataPacket", "ChunkBatchFinishedPacket",
+    "JoinGamePacket",
+    "JoinGamePacketOffline",
+    "ServerDifficultyPacket",
+    "SpawnPositionPacket",
+    "PlayerAbilitiesPacket",
+    "UpdateViewDistancePacket",
+    "PlayerPositionAndLookPacket",
+    "ChangeGameStatePacket",
+    "UpdateViewPositionPacket",
+    "ChunkBatchStartPacket",
+    "ChunkDataPacket",
+    "ChunkBatchFinishedPacket",
 ];
 
 /// A single serialized RegistryDataPacket body, excluding its packet ID.
@@ -384,11 +412,17 @@ fn parse_nbt_payload(
         },
         11 => {
             let len = bounded_count(cursor.read_i32()? as i64, MAX_PACKET_BYTES / 4)?;
-            cursor.skip(len.checked_mul(4).ok_or_else(|| invalid_error("NBT int array overflow"))?)
+            cursor.skip(
+                len.checked_mul(4)
+                    .ok_or_else(|| invalid_error("NBT int array overflow"))?,
+            )
         }
         12 => {
             let len = bounded_count(cursor.read_i32()? as i64, MAX_PACKET_BYTES / 8)?;
-            cursor.skip(len.checked_mul(8).ok_or_else(|| invalid_error("NBT long array overflow"))?)
+            cursor.skip(
+                len.checked_mul(8)
+                    .ok_or_else(|| invalid_error("NBT long array overflow"))?,
+            )
         }
         _ => invalid("unsupported NBT tag type"),
     }
@@ -433,15 +467,21 @@ impl<'a> Cursor<'a> {
     }
 
     fn read_u16(&mut self) -> io::Result<u16> {
-        Ok(u16::from_be_bytes(self.take(2)?.try_into().expect("fixed slice")))
+        Ok(u16::from_be_bytes(
+            self.take(2)?.try_into().expect("fixed slice"),
+        ))
     }
 
     fn read_u32(&mut self) -> io::Result<u32> {
-        Ok(u32::from_be_bytes(self.take(4)?.try_into().expect("fixed slice")))
+        Ok(u32::from_be_bytes(
+            self.take(4)?.try_into().expect("fixed slice"),
+        ))
     }
 
     fn read_i32(&mut self) -> io::Result<i32> {
-        Ok(i32::from_be_bytes(self.take(4)?.try_into().expect("fixed slice")))
+        Ok(i32::from_be_bytes(
+            self.take(4)?.try_into().expect("fixed slice"),
+        ))
     }
 
     fn read_bool_strict(&mut self) -> io::Result<bool> {
