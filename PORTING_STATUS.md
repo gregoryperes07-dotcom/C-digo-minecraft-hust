@@ -15,7 +15,7 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | TCP framing | Implemented foundation | Bounded length-prefixed frames, incremental fragmented/coalesced TCP decoder, strict frame-length validation, and synchronous stream helpers. |
 | Compression | Implemented foundation | Minecraft zlib envelope, compression threshold rules, maximum uncompressed size, exact decompressed-length and trailing-data validation. |
 | Packet registry | Implemented table | All 264 clientbound/serverbound packet IDs from the pinned Minestom 26.4.1 PacketVanilla registries are ported in exact declaration order across handshake, status, login, configuration, and play. Payload codecs/handlers remain separate work. |
-| Connection state | Foundation | Handshake parsing, status/login/transfer intent, connection properties, and validated Login → Configuration → Play transitions. Full login handlers and packet dispatch remain unported. |
+| Connection state | Integrated base flow | The server drives handshake, status, online/offline login, encryption activation, and initial configuration negotiation. The Play transition and gameplay packet handlers still need registry/world bootstrap. |
 | Cryptography / authentication | Integrated login foundation | Server performs 26.4 X25519/HKDF/HMAC exchange, verifies client signature before Mojang `hasJoined`, validates returned profile, sends ApplyOptions, activates AES-128-CFB8 after ClientOptionsApplied, and sends LoginSuccess. Online mode is the default; offline mode is opt-in. |
 | Player sessions | Integrated login foundation | Successful identities are atomically registered before LoginSuccess, with name/UUID uniqueness and max-player enforcement. An RAII connection guard removes the session when the socket handler exits. Players are not yet promoted into a playable world. |
 | TCP server | Integrated status/login/config negotiation | The listener handles status/ping, online/offline login, key exchange, session verification, encryption activation, LoginSuccess, brand/features/known-pack negotiation, and session cleanup. It deliberately stops after known-pack negotiation because the vanilla registry snapshot and world bootstrap are not yet bundled. |
@@ -36,7 +36,10 @@ the final pull-request head has a green run.
 
 ## Known intentional limitation
 
-The current TCP server only supports the Minecraft multiplayer-list query
-(handshake intent `STATUS`, status request, and ping). Login/transfer attempts are
-rejected with a login-disconnect packet. No client can join the world in this
-milestone.
+The TCP server supports status/ping, online/offline login, encrypted online
+session activation, and configuration negotiation through the client known-pack
+response. It does not send synthetic or empty registry catalogs: the complete
+26.4.1 vanilla registry snapshot and tags are required before sending
+FinishConfigurationPacket. World bootstrap, chunk data, player spawning, and
+the Play packet loop also remain incomplete, so no client can join a playable
+world in this milestone.
