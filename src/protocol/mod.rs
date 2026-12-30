@@ -8,6 +8,7 @@ pub mod connection;
 pub mod crypto;
 pub mod frame;
 pub mod packets;
+pub mod transport;
 pub mod registry;
 mod vanilla_registry;
 pub use compression::{CompressionConfig, CompressionError};
@@ -26,3 +27,4 @@ pub use packets::{
     StatusResponsePacket,
 };
 pub use registry::{PacketDescriptor, PacketDirection, PacketRegistry, RegistryError};
+pub use transport::{DecodedPacket, ProtocolConnection, ProtocolRole, TransportError};
