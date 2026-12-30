@@ -19,7 +19,7 @@ pub use crypto::{
 };
 pub use frame::{FrameDecoder, FrameError, FrameIo};
 pub use packets::{
-    ApplyOptionsPacket, ClientConfigurationAckPacket, ClientEncryptionResponsePacket,
+    ApplyOptionsPacket, ClientConfigurationAckPacket, ClientEncryptionResponsePacket, ConfigurationDisconnectPacket,
     ClientFinishConfigurationPacket, ClientLoginAcknowledgedPacket, ClientLoginStartPacket,
     ClientOptionsAppliedPacket, ConnectionOptions, EncryptionRequestPacket,
     FinishConfigurationPacket, GameProfile, LoginDisconnectPacket, LoginSuccessPacket,
