@@ -2,9 +2,9 @@
 //!
 //! The login path implements the 26.4.1 handshake, optional X25519/Mojang online
 //! authentication, offline profiles when explicitly enabled, and the negotiated
-//! encryption-option activation. Configuration/world bootstrap is intentionally
-//! not faked: the server disconnects clearly after LoginSuccess until registries
-//! and a playable instance are available.
+//! encryption-option activation. Configuration begins with the upstream brand, feature, and known-pack exchange.
+//! Registry/world bootstrap is not faked until the versioned vanilla snapshot
+//! and playable instance are available.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
