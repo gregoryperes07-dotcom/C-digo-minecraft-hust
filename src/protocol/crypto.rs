@@ -215,7 +215,9 @@ pub fn derive_session_keys(
 fn base32_hex_25(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
     let mut result = String::with_capacity(40);
-    for chunk in bytes.chunks_exact(5) {
+    let (chunks, remainder) = bytes.as_chunks::<5>();
+    debug_assert!(remainder.is_empty());
+    for chunk in chunks {
         let mut group = 0_u64;
         for byte in chunk {
             group = (group << 8) | (*byte as u64);
