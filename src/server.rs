@@ -26,9 +26,9 @@ use crate::protocol::FrameIo;
 use crate::protocol::{
     derive_session_keys, ApplyOptionsPacket, ClientEncryptionResponsePacket,
     ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
-    ConnectionOptions, EncryptionRequestPacket, Handshake, HandshakeIntent,
-    LoginDisconnectPacket, LoginSuccessPacket, PingPacket, ProtocolConnection, ProtocolRole,
-    StatusResponsePacket, TransportError, X25519KeyPair,
+    ConnectionOptions, EncryptionRequestPacket, Handshake, HandshakeIntent, LoginDisconnectPacket,
+    LoginSuccessPacket, PingPacket, ProtocolConnection, ProtocolRole, StatusResponsePacket,
+    TransportError, X25519KeyPair,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
