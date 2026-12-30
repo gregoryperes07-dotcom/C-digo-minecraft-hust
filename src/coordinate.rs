@@ -53,19 +53,31 @@ impl Vec3 {
     /// Rotates this vector around the X axis by radians.
     pub fn rotate_around_x(self, angle: f64) -> Self {
         let (sin, cos) = angle.sin_cos();
-        Self::new(self.x, cos * self.y - sin * self.z, sin * self.y + cos * self.z)
+        Self::new(
+            self.x,
+            cos * self.y - sin * self.z,
+            sin * self.y + cos * self.z,
+        )
     }
 
     /// Rotates this vector around the Y axis by radians.
     pub fn rotate_around_y(self, angle: f64) -> Self {
         let (sin, cos) = angle.sin_cos();
-        Self::new(cos * self.x + sin * self.z, self.y, -sin * self.x + cos * self.z)
+        Self::new(
+            cos * self.x + sin * self.z,
+            self.y,
+            -sin * self.x + cos * self.z,
+        )
     }
 
     /// Rotates this vector around the Z axis by radians.
     pub fn rotate_around_z(self, angle: f64) -> Self {
         let (sin, cos) = angle.sin_cos();
-        Self::new(cos * self.x - sin * self.y, sin * self.x + cos * self.y, self.z)
+        Self::new(
+            cos * self.x - sin * self.y,
+            sin * self.x + cos * self.y,
+            self.z,
+        )
     }
 
     /// Adds another vector.
@@ -355,6 +367,9 @@ mod tests {
     fn chunk_range_count_is_square() {
         assert_eq!(ChunkRange::chunks_count(0), Ok(1));
         assert_eq!(ChunkRange::chunks_count(2), Ok(25));
-        assert_eq!(ChunkRange::chunks_count(-1), Err(CoordinateError::NegativeRange));
+        assert_eq!(
+            ChunkRange::chunks_count(-1),
+            Err(CoordinateError::NegativeRange)
+        );
     }
 }

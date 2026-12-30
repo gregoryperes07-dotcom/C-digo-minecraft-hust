@@ -7,10 +7,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-/// Coordinate and geometric primitives.
-pub mod coordinate;
 /// Coordinate conversions and packed index formats from Minestom.
 pub mod coord_conversion;
+/// Coordinate and geometric primitives.
+pub mod coordinate;
 /// Minecraft protocol states and packet serialization primitives.
 pub mod network;
 /// Basic TCP server and protocol status/ping implementation.

@@ -370,8 +370,13 @@ mod tests {
         });
 
         let mut client = TcpStream::connect(address).expect("connect test client");
-        client.write_all(&[0x81, 0x40]).expect("write oversized frame prefix");
-        let error = worker.join().expect("frame reader").expect_err("frame must be rejected");
+        client
+            .write_all(&[0x81, 0x40])
+            .expect("write oversized frame prefix");
+        let error = worker
+            .join()
+            .expect("frame reader")
+            .expect_err("frame must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

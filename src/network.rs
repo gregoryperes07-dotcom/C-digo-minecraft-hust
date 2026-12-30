@@ -41,7 +41,10 @@ impl fmt::Display for ProtocolError {
             Self::UnexpectedEof => f.write_str("unexpected end of packet"),
             Self::VarIntTooLong => f.write_str("variable-length integer encoding is too long"),
             Self::LengthOutOfRange { length, maximum } => {
-                write!(f, "field length {length} is outside the allowed maximum {maximum}")
+                write!(
+                    f,
+                    "field length {length} is outside the allowed maximum {maximum}"
+                )
             }
             Self::InvalidUtf8 => f.write_str("string field is not valid UTF-8"),
         }
@@ -68,7 +71,10 @@ impl PacketBuffer {
 
     /// Wraps existing packet bytes for reading.
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self { bytes, read_index: 0 }
+        Self {
+            bytes,
+            read_index: 0,
+        }
     }
 
     /// Returns the complete encoded packet bytes.
@@ -113,7 +119,10 @@ impl PacketBuffer {
 
     /// Reads a raw byte.
     pub fn read_u8(&mut self) -> Result<u8, ProtocolError> {
-        let value = *self.bytes.get(self.read_index).ok_or(ProtocolError::UnexpectedEof)?;
+        let value = *self
+            .bytes
+            .get(self.read_index)
+            .ok_or(ProtocolError::UnexpectedEof)?;
         self.read_index += 1;
         Ok(value)
     }
@@ -230,10 +239,17 @@ impl PacketBuffer {
         let length = self.read_varint()?;
         if length < 0 || length as usize > maximum_bytes {
             self.read_index = start;
-            return Err(ProtocolError::LengthOutOfRange { length, maximum: maximum_bytes });
+            return Err(ProtocolError::LengthOutOfRange {
+                length,
+                maximum: maximum_bytes,
+            });
         }
-        let end = self.read_index.checked_add(length as usize)
-            .ok_or(ProtocolError::LengthOutOfRange { length, maximum: maximum_bytes })?;
+        let end = self.read_index.checked_add(length as usize).ok_or(
+            ProtocolError::LengthOutOfRange {
+                length,
+                maximum: maximum_bytes,
+            },
+        )?;
         let Some(bytes) = self.bytes.get(self.read_index..end) else {
             self.read_index = start;
             return Err(ProtocolError::UnexpectedEof);
@@ -256,7 +272,10 @@ impl PacketBuffer {
 
     /// Reads exactly N bytes.
     pub fn read_exact<const N: usize>(&mut self) -> Result<[u8; N], ProtocolError> {
-        let end = self.read_index.checked_add(N).ok_or(ProtocolError::UnexpectedEof)?;
+        let end = self
+            .read_index
+            .checked_add(N)
+            .ok_or(ProtocolError::UnexpectedEof)?;
         let Some(slice) = self.bytes.get(self.read_index..end) else {
             return Err(ProtocolError::UnexpectedEof);
         };
@@ -303,7 +322,10 @@ mod tests {
 
         let mut too_long = PacketBuffer::new();
         too_long.write_string("longer");
-        assert!(matches!(too_long.read_string(3), Err(ProtocolError::LengthOutOfRange { .. })));
+        assert!(matches!(
+            too_long.read_string(3),
+            Err(ProtocolError::LengthOutOfRange { .. })
+        ));
         assert_eq!(too_long.read_index(), 0);
     }
 

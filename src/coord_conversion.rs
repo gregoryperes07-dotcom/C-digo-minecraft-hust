@@ -55,12 +55,36 @@ pub const fn section_aligned_xyz(x: i32, y: i32, z: i32) -> bool {
 
 /// Matches Minestom's two-corner section-alignment check for a block-aligned cuboid.
 pub const fn section_aligned_bounds(first: BlockPos, second: BlockPos) -> bool {
-    let min_x = if first.x < second.x { first.x } else { second.x };
-    let min_y = if first.y < second.y { first.y } else { second.y };
-    let min_z = if first.z < second.z { first.z } else { second.z };
-    let max_x = if first.x > second.x { first.x } else { second.x };
-    let max_y = if first.y > second.y { first.y } else { second.y };
-    let max_z = if first.z > second.z { first.z } else { second.z };
+    let min_x = if first.x < second.x {
+        first.x
+    } else {
+        second.x
+    };
+    let min_y = if first.y < second.y {
+        first.y
+    } else {
+        second.y
+    };
+    let min_z = if first.z < second.z {
+        first.z
+    } else {
+        second.z
+    };
+    let max_x = if first.x > second.x {
+        first.x
+    } else {
+        second.x
+    };
+    let max_y = if first.y > second.y {
+        first.y
+    } else {
+        second.y
+    };
+    let max_z = if first.z > second.z {
+        first.z
+    } else {
+        second.z
+    };
     ((min_x | min_y | min_z) & SECTION_BOUND) == 0
         && ((max_x | max_y | max_z) & SECTION_BOUND) == SECTION_BOUND
 }
@@ -132,7 +156,11 @@ pub const fn chunk_block_index_get_x(index: u32) -> i32 {
 /// Extracts signed absolute Y from a chunk-block key.
 pub const fn chunk_block_index_get_y(index: u32) -> i32 {
     let y = ((index & 0x07ff_fff0) >> 4) as i32;
-    if (index & 0x0800_0000) != 0 { -y } else { y }
+    if (index & 0x0800_0000) != 0 {
+        -y
+    } else {
+        y
+    }
 }
 
 /// Extracts local Z from a chunk-block key.
@@ -335,12 +363,18 @@ mod tests {
         for (x, z) in [(0, 0), (1, -1), (-123456, 654321), (i32::MIN, i32::MAX)] {
             let packed_chunk = chunk_index(x, z);
             assert_eq!(
-                (chunk_index_get_x(packed_chunk), chunk_index_get_z(packed_chunk)),
+                (
+                    chunk_index_get_x(packed_chunk),
+                    chunk_index_get_z(packed_chunk)
+                ),
                 (x, z)
             );
             let packed_region = region_index(x, z);
             assert_eq!(
-                (region_index_get_x(packed_region), region_index_get_z(packed_region)),
+                (
+                    region_index_get_x(packed_region),
+                    region_index_get_z(packed_region)
+                ),
                 (x, z)
             );
         }
@@ -383,12 +417,18 @@ mod tests {
         assert_eq!(section_block_index_get_y(packed), 7);
         assert_eq!(section_block_index_get_z(packed), 3);
         assert_eq!(encode_section_block_change(packed, 42) >> 12, 42);
-        assert_eq!(encode_section_block_change(packed, 42) & 0xfff, packed as i64);
+        assert_eq!(
+            encode_section_block_change(packed, 42) & 0xfff,
+            packed as i64
+        );
     }
 
     #[test]
     fn formatting_matches_expected_shape() {
-        assert_eq!(format_global_coord(1.2, -2.0, 3.4567), "(1.200, -2.000, 3.457)");
+        assert_eq!(
+            format_global_coord(1.2, -2.0, 3.4567),
+            "(1.200, -2.000, 3.457)"
+        );
         assert_eq!(format_block_coord(1, -2, 3), "(1, -2, 3)");
     }
 
@@ -411,7 +451,10 @@ mod tests {
         assert_eq!(hash_block_coord(0, 0, 0), 0x7c6c_fbb0_00b2_690a);
         assert_eq!(hash_block_coord(1, 2, 3), 0xeeb1_f2fe_bac2_a718);
         assert_eq!(hash_block_coord(-1, -1, -1), 0xb5e6_f90a_81cb_6f1e);
-        assert_eq!(hash_block_coord(i32::MIN, i32::MAX, 0), 0x2f5a_6a9f_a91f_e67b);
+        assert_eq!(
+            hash_block_coord(i32::MIN, i32::MAX, 0),
+            0x2f5a_6a9f_a91f_e67b
+        );
         assert_eq!(hash_global_coord(0.0, 0.0, 0.0), 0x1efe_f761_ed6b_5d9a);
         assert_eq!(hash_global_coord(1.25, -2.5, 3.75), 0x8bc8_d8ac_8908_d1fa);
         assert_eq!(
