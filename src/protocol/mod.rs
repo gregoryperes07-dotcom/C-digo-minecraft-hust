@@ -21,10 +21,10 @@ pub use frame::{FrameDecoder, FrameError, FrameIo};
 pub use packets::{
     ApplyOptionsPacket, ClientConfigurationAckPacket, ClientEncryptionResponsePacket,
     ClientFinishConfigurationPacket, ClientLoginAcknowledgedPacket, ClientLoginStartPacket,
-    ClientOptionsAppliedPacket, ConnectionOptions, EncryptionRequestPacket,
-    FinishConfigurationPacket, GameProfile, LoginDisconnectPacket, LoginSuccessPacket,
-    PacketCodecError, PingPacket, ProfileProperty, SetCompressionPacket, StartConfigurationPacket,
-    StatusResponsePacket,
+    ClientOptionsAppliedPacket, ConfigurationDisconnectPacket, ConnectionOptions,
+    EncryptionRequestPacket, FinishConfigurationPacket, GameProfile, LoginDisconnectPacket,
+    LoginSuccessPacket, PacketCodecError, PingPacket, ProfileProperty, SetCompressionPacket,
+    StartConfigurationPacket, StatusResponsePacket,
 };
 pub use registry::{PacketDescriptor, PacketDirection, PacketRegistry, RegistryError};
 pub use transport::{DecodedPacket, ProtocolConnection, ProtocolRole, TransportError};

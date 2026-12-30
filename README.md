@@ -5,8 +5,9 @@ server framework, using the supplied `Minestom-2026.12.17a-26.4.1` source archiv
 as the first parity baseline.
 
 > **Current state: early development.** This is not a complete Minecraft server
-> and is not Mojang's Minecraft source code. The executable currently serves
-> multiplayer-list status/ping; player login and gameplay are not implemented.
+> and is not Mojang's Minecraft source code. The executable supports status/ping
+> and the 26.4.1 login/authentication handshake. It currently disconnects during
+> configuration because registry data, instances, and gameplay are not implemented.
 
 ## Version baseline
 
@@ -25,7 +26,10 @@ as the first parity baseline.
 - Minecraft zlib compression envelope with threshold enforcement and decompression-size limits.
 - Complete 264-entry state/direction-aware packet ID registry from Minestom 26.4.1 and packet-driven handshake/login/configuration/play state machine.
 - Complete 264-entry vanilla packet ID table, typed core login/status codecs, and the 26.4 X25519/HKDF/HMAC/AES-128-CFB8 session-key derivation primitives.
-- TCP accept loop with connection caps, socket timeouts, status response, ping/pong, and explicit login rejection.
+- Online login: X25519/HKDF/HMAC exchange, signature verification before Mojang `hasJoined`, bounded HTTPS response handling, strict profile validation, and post-ack AES-128-CFB8 activation.
+- Offline login is available only when explicitly enabled; it accepts client-provided offline identity and does not verify account ownership.
+- Thread-safe player-session registry with case-insensitive name and UUID uniqueness, atomic capacity checks, and automatic cleanup when the connection closes.
+- TCP accept loop with connection caps, socket timeouts, status response, ping/pong, and login success followed by an explicit configuration-phase disconnect until world bootstrap is ported.
 - CI workflow for formatting, unit/integration tests, and Clippy.
 
 ## Run
@@ -37,15 +41,24 @@ cargo fmt --all -- --check
 cargo test --all-targets --all-features
 cargo clippy --all-targets --all-features -- -D warnings
 cargo run --release -- 0.0.0.0:25565
+# Offline mode for a private/trusted network only:
+cargo run --release -- 0.0.0.0:25565 --offline
 ```
 
-The default listen address is `0.0.0.0:25565`. A different `IP:PORT` can be
-provided as the first argument.
+The default listen address is `0.0.0.0:25565`; a different `IP:PORT` can be
+provided as the first argument. Authentication defaults to **online mode**.
+Use `--offline` only on a private/trusted network; offline names/UUIDs are not
+proof of account ownership. `--online` explicitly restores online mode.
+
+The server completes the login authentication exchange and sends LoginSuccess.
+It then disconnects during configuration until vanilla registry data, a
+spawning instance, and the play-state systems are implemented. It is not yet a
+playable server.
 
 ## Porting plan
 
 1. Finish coordinate/geometry parity and foundational binary codecs.
-2. Complete network packet tables, online authentication and the 26.4 encryption-option activation flow; foundational framing, compression, crypto primitives, and state transitions are now present.
+2. Complete network packet tables, framing, compression, cryptographic primitives, and protocol state machine. Online/offline login, Mojang session verification, encryption-option activation, LoginSuccess, and connection-scoped player sessions are integrated. Configuration registry transfer and play-state activation remain incomplete.
 3. Port registries, data codecs, NBT, block/item data, and generated data tables.
 4. Port instances, chunks, palettes, lighting, collision, and world generation.
 5. Port entities, metadata, movement, attributes, damage, and AI.

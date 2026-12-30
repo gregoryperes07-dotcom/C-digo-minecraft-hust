@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+/// Authentication, Mojang session verification, and player-session management.
+pub mod auth;
 /// Coordinate conversions and packed index formats from Minestom.
 pub mod coord_conversion;
 /// Coordinate and geometric primitives.

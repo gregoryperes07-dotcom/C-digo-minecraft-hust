@@ -1,9 +1,10 @@
-//! A small TCP server implementing the Minecraft handshake and server-list status flow.
+//! Minecraft TCP status, login, authentication, and connection-session lifecycle.
 //!
-//! Packet identifiers and fields here are based on Minestom 26.4.1 source:
-//! PacketVanilla, ClientHandshakePacket, StatusRequestPacket,
-//! ClientPingRequestPacket, ResponsePacket, PingResponsePacket, and
-//! LoginDisconnectPacket. Login is rejected until its state machine is ported.
+//! The login path implements the 26.4.1 handshake, optional X25519/Mojang online
+//! authentication, offline profiles when explicitly enabled, and the negotiated
+//! encryption-option activation. Configuration/world bootstrap is intentionally
+//! not faked: the server disconnects clearly after LoginSuccess until registries
+//! and a playable instance are available.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -12,13 +13,22 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use rand_core::{OsRng, RngCore};
+
+use crate::auth::{
+    authenticate_online, AuthError, AuthenticatedProfile, MojangSessionServer, PlayerRegistry,
+    SessionVerifier,
+};
 #[cfg(test)]
 use crate::network::PacketBuffer;
 #[cfg(test)]
 use crate::protocol::FrameIo;
 use crate::protocol::{
-    Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket, ProtocolConnection,
-    ProtocolRole, StatusResponsePacket, TransportError,
+    derive_session_keys, ApplyOptionsPacket, ClientEncryptionResponsePacket,
+    ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
+    ConfigurationDisconnectPacket, ConnectionOptions, EncryptionRequestPacket, Handshake,
+    HandshakeIntent, LoginDisconnectPacket, LoginSuccessPacket, PingPacket, ProtocolConnection,
+    ProtocolRole, StatusResponsePacket, TransportError, X25519KeyPair,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
@@ -36,10 +46,14 @@ pub struct ServerConfig {
     pub max_players: u32,
     /// Maximum number of simultaneous TCP clients accepted.
     pub max_connections: usize,
-    /// Maximum permitted pre-authentication packet frame size.
+    /// Maximum permitted packet frame size.
     pub max_packet_size: usize,
     /// Read and write timeout for a connected socket.
     pub socket_timeout: Duration,
+    /// Require a verified Microsoft/Mojang session and encrypted connection.
+    ///
+    /// This defaults to true. Set false only for trusted/private networks.
+    pub online_mode: bool,
 }
 
 impl Default for ServerConfig {
@@ -51,7 +65,29 @@ impl Default for ServerConfig {
             max_connections: 256,
             max_packet_size: DEFAULT_MAX_PRE_AUTH_PACKET_SIZE,
             socket_timeout: Duration::from_secs(15),
+            online_mode: true,
         }
+    }
+}
+
+#[derive(Clone)]
+struct ServerRuntime {
+    online_mode: bool,
+    server_key_pair: Arc<X25519KeyPair>,
+    session_verifier: Arc<dyn SessionVerifier>,
+    sessions: Arc<PlayerRegistry>,
+}
+
+impl ServerRuntime {
+    fn new(config: &ServerConfig) -> io::Result<Self> {
+        let session_verifier = MojangSessionServer::new(Duration::from_secs(5))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        Ok(Self {
+            online_mode: config.online_mode,
+            server_key_pair: Arc::new(X25519KeyPair::generate()),
+            session_verifier: Arc::new(session_verifier),
+            sessions: Arc::new(PlayerRegistry::new(config.max_players as usize)),
+        })
     }
 }
 
@@ -59,6 +95,7 @@ impl Default for ServerConfig {
 pub struct Server {
     listener: TcpListener,
     config: ServerConfig,
+    runtime: ServerRuntime,
 }
 
 impl Server {
@@ -70,14 +107,32 @@ impl Server {
                 "max_connections must be greater than zero",
             ));
         }
+        if config.max_players == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "max_players must be greater than zero",
+            ));
+        }
         if !(1..=i32::MAX as usize).contains(&config.max_packet_size) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "max_packet_size must be in 1..=i32::MAX",
             ));
         }
+        if config.socket_timeout.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socket_timeout must be greater than zero",
+            ));
+        }
+
         let listener = TcpListener::bind(config.bind_address)?;
-        Ok(Self { listener, config })
+        let runtime = ServerRuntime::new(&config)?;
+        Ok(Self {
+            listener,
+            config,
+            runtime,
+        })
     }
 
     /// Returns the actual bound address (useful when binding to port zero in tests).
@@ -88,6 +143,7 @@ impl Server {
     /// Runs the accept loop. Each accepted client is handled on a bounded worker thread.
     pub fn run(self) -> io::Result<()> {
         let config = Arc::new(self.config);
+        let runtime = Arc::new(self.runtime);
         let active = Arc::new(AtomicUsize::new(0));
 
         for incoming in self.listener.incoming() {
@@ -105,17 +161,21 @@ impl Server {
             }
 
             let worker_config = Arc::clone(&config);
+            let worker_runtime = Arc::clone(&runtime);
             let worker_active = Arc::clone(&active);
             let spawn = thread::Builder::new()
                 .name("minestom-rs-client".to_owned())
                 .spawn(move || {
                     let _guard = ConnectionGuard(worker_active);
-                    if let Err(error) = handle_connection(&mut stream, &worker_config) {
+                    if let Err(error) =
+                        handle_connection(&mut stream, &worker_config, &worker_runtime)
+                    {
                         if !matches!(
                             error.kind(),
                             io::ErrorKind::UnexpectedEof
                                 | io::ErrorKind::ConnectionReset
                                 | io::ErrorKind::BrokenPipe
+                                | io::ErrorKind::TimedOut
                         ) {
                             eprintln!(
                                 "Rejected client {}: {error}",
@@ -145,13 +205,55 @@ impl Drop for ConnectionGuard {
     }
 }
 
-fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Result<()> {
+struct SessionRegistrationGuard {
+    sessions: Arc<PlayerRegistry>,
+    uuid: [u8; 16],
+}
+
+impl SessionRegistrationGuard {
+    fn new(sessions: Arc<PlayerRegistry>, uuid: [u8; 16]) -> Self {
+        Self { sessions, uuid }
+    }
+}
+
+impl Drop for SessionRegistrationGuard {
+    fn drop(&mut self) {
+        let _ = self.sessions.remove(&self.uuid);
+    }
+}
+
+enum LoginPhase {
+    AwaitingHandshake,
+    Status,
+    AwaitingLoginStart,
+    AwaitingEncryption {
+        username: String,
+        protocol_version: i32,
+        salt: i64,
+    },
+    AwaitingOptionsApplied {
+        profile: AuthenticatedProfile,
+        keys: Box<crate::protocol::SessionKeys>,
+    },
+    AwaitingConfiguration,
+    Closed,
+}
+
+fn handle_connection(
+    stream: &mut TcpStream,
+    config: &ServerConfig,
+    runtime: &ServerRuntime,
+) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(config.socket_timeout))?;
     stream.set_write_timeout(Some(config.socket_timeout))?;
 
     let mut connection = ProtocolConnection::vanilla(ProtocolRole::Server, config.max_packet_size);
     let mut incoming = [0_u8; 4096];
+    let mut phase = LoginPhase::AwaitingHandshake;
+    let mut login_protocol_version = None;
+    let mut _registered_session: Option<SessionRegistrationGuard> = None;
+
     loop {
         let count = stream.read(&mut incoming)?;
         if count == 0 {
@@ -164,54 +266,331 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
         while let Some(packet) = connection.next_packet().map_err(transport_io_error)? {
             match packet.descriptor.name.as_str() {
                 "ClientHandshakePacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingHandshake) {
+                        return invalid_data("duplicate or out-of-order handshake");
+                    }
                     let handshake = Handshake::decode(&packet.body)
                         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                    if handshake.intent != HandshakeIntent::Status {
-                        let body = LoginDisconnectPacket {
-                            json_component:
-                                r#"{"text":"Minestom-RS: login/gameplay is not implemented yet."}"#
-                                    .to_owned(),
+                    login_protocol_version = Some(handshake.protocol_version);
+                    phase = match handshake.intent {
+                        HandshakeIntent::Status => LoginPhase::Status,
+                        HandshakeIntent::Login => LoginPhase::AwaitingLoginStart,
+                        HandshakeIntent::Transfer => {
+                            send_login_disconnect(
+                                &mut connection,
+                                stream,
+                                "Server transfers are not supported yet.",
+                            )?;
+                            LoginPhase::Closed
                         }
-                        .encode()
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        let frame = connection
-                            .encode_packet("LoginDisconnectPacket", &body)
-                            .map_err(transport_io_error)?;
-                        stream.write_all(&frame)?;
-                        stream.flush()?;
+                    };
+                    if matches!(&phase, LoginPhase::Closed) {
                         let _ = stream.shutdown(std::net::Shutdown::Write);
                         return Ok(());
                     }
                 }
                 "StatusRequestPacket" => {
-                    if !packet.body.is_empty() {
-                        return invalid_data("status request packet must be empty");
+                    if !matches!(&phase, LoginPhase::Status) || !packet.body.is_empty() {
+                        return invalid_data("status request is invalid in this connection state");
                     }
+                    let online_players = runtime
+                        .sessions
+                        .len()
+                        .map_err(|error| io::Error::other(error.to_string()))?;
                     let body = StatusResponsePacket {
-                        json_response: status_json(&config.motd, config.max_players),
+                        json_response: status_json(
+                            &config.motd,
+                            config.max_players,
+                            online_players.min(u32::MAX as usize) as u32,
+                        ),
                     }
                     .encode()
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                    let frame = connection
-                        .encode_packet("ResponsePacket", &body)
-                        .map_err(transport_io_error)?;
-                    stream.write_all(&frame)?;
-                    stream.flush()?;
+                    .map_err(codec_io_error)?;
+                    write_named_packet(&mut connection, stream, "ResponsePacket", &body)?;
                 }
                 "ClientPingRequestPacket" => {
-                    let ping = PingPacket::decode(&packet.body)
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                    let frame = connection
-                        .encode_packet("PingResponsePacket", &ping.encode())
-                        .map_err(transport_io_error)?;
-                    stream.write_all(&frame)?;
-                    stream.flush()?;
+                    if !matches!(&phase, LoginPhase::Status) {
+                        return invalid_data("ping is invalid in this connection state");
+                    }
+                    let ping = PingPacket::decode(&packet.body).map_err(codec_io_error)?;
+                    write_named_packet(
+                        &mut connection,
+                        stream,
+                        "PingResponsePacket",
+                        &ping.encode(),
+                    )?;
                     let _ = stream.shutdown(std::net::Shutdown::Write);
                     return Ok(());
                 }
-                _ => return invalid_data("packet is not handled by the current server milestone"),
+                "ClientLoginStartPacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingLoginStart) {
+                        return invalid_data("login start is invalid in this connection state");
+                    }
+                    let protocol_version = login_protocol_version
+                        .ok_or_else(|| io::Error::other("login handshake was not recorded"))?;
+                    if protocol_version != PROTOCOL_VERSION {
+                        send_login_disconnect(
+                            &mut connection,
+                            stream,
+                            "This server requires Minecraft 26.4.1.",
+                        )?;
+                        return Ok(());
+                    }
+
+                    let login =
+                        ClientLoginStartPacket::decode(&packet.body).map_err(codec_io_error)?;
+                    if crate::auth::validate_username(&login.username).is_err() {
+                        send_login_disconnect(&mut connection, stream, "Invalid player name.")?;
+                        return Ok(());
+                    }
+
+                    if runtime.online_mode {
+                        let salt = OsRng.next_u64() as i64;
+                        let request = EncryptionRequestPacket {
+                            salt,
+                            server_id: String::new(),
+                            public_key: runtime.server_key_pair.public_key_x509(),
+                            should_authenticate: true,
+                        }
+                        .encode()
+                        .map_err(codec_io_error)?;
+                        write_named_packet(
+                            &mut connection,
+                            stream,
+                            "EncryptionRequestPacket",
+                            &request,
+                        )?;
+                        phase = LoginPhase::AwaitingEncryption {
+                            username: login.username,
+                            protocol_version,
+                            salt,
+                        };
+                    } else {
+                        let profile =
+                            AuthenticatedProfile::offline(login.username, login.profile_id)
+                                .map_err(auth_io_error)?;
+                        let guard = match register_session(&runtime.sessions, &profile) {
+                            Ok(guard) => guard,
+                            Err(message) => {
+                                send_login_disconnect(&mut connection, stream, message)?;
+                                return Ok(());
+                            }
+                        };
+                        _registered_session = Some(guard);
+                        send_login_success(&mut connection, stream, &profile)?;
+                        phase = LoginPhase::AwaitingConfiguration;
+                    }
+                }
+                "ClientEncryptionResponsePacket" => {
+                    let (username, protocol_version, salt) = match &phase {
+                        LoginPhase::AwaitingEncryption {
+                            username,
+                            protocol_version,
+                            salt,
+                        } => (username.clone(), *protocol_version, *salt),
+                        _ => return invalid_data("encryption response was not requested"),
+                    };
+
+                    let response = ClientEncryptionResponsePacket::decode(&packet.body)
+                        .map_err(codec_io_error)?;
+                    let keys = match derive_session_keys(
+                        &runtime.server_key_pair,
+                        "",
+                        &username,
+                        &response.public_key,
+                        protocol_version,
+                        salt,
+                        true,
+                    ) {
+                        Ok(keys) => keys,
+                        Err(_) => {
+                            send_login_disconnect(
+                                &mut connection,
+                                stream,
+                                "Encryption key exchange failed.",
+                            )?;
+                            return Ok(());
+                        }
+                    };
+
+                    let client_ip = stream.peer_addr().ok().map(|address| address.ip());
+                    let profile = match authenticate_online(
+                        runtime.session_verifier.as_ref(),
+                        &username,
+                        &keys,
+                        &response.signature,
+                        client_ip,
+                    ) {
+                        Ok(profile) => profile,
+                        Err(error) => {
+                            send_login_disconnect(
+                                &mut connection,
+                                stream,
+                                auth_error_message(&error),
+                            )?;
+                            return Ok(());
+                        }
+                    };
+
+                    let apply_options = ApplyOptionsPacket {
+                        options: ConnectionOptions::new(ConnectionOptions::ENCRYPTION)
+                            .map_err(codec_io_error)?,
+                    }
+                    .encode();
+                    write_named_packet(
+                        &mut connection,
+                        stream,
+                        "ApplyOptionsPacket",
+                        &apply_options,
+                    )?;
+                    phase = LoginPhase::AwaitingOptionsApplied {
+                        profile,
+                        keys: Box::new(keys),
+                    };
+                }
+                "ClientOptionsAppliedPacket" => {
+                    ClientOptionsAppliedPacket::decode(&packet.body).map_err(codec_io_error)?;
+                    let previous = std::mem::replace(&mut phase, LoginPhase::Closed);
+                    let (profile, keys) = match previous {
+                        LoginPhase::AwaitingOptionsApplied { profile, keys } => (profile, keys),
+                        _ => {
+                            return invalid_data(
+                                "client applied options before they were requested",
+                            );
+                        }
+                    };
+
+                    let crate::protocol::SessionKeys {
+                        encrypt, decrypt, ..
+                    } = *keys;
+                    if let Err(error) = connection.enable_encryption(decrypt, encrypt) {
+                        return Err(transport_io_error(error));
+                    }
+
+                    let guard = match register_session(&runtime.sessions, &profile) {
+                        Ok(guard) => guard,
+                        Err(message) => {
+                            send_login_disconnect(&mut connection, stream, message)?;
+                            return Ok(());
+                        }
+                    };
+                    _registered_session = Some(guard);
+                    send_login_success(&mut connection, stream, &profile)?;
+                    phase = LoginPhase::AwaitingConfiguration;
+                }
+                "ClientLoginAcknowledgedPacket" => {
+                    ClientLoginAcknowledgedPacket::decode(&packet.body).map_err(codec_io_error)?;
+                    if !matches!(&phase, LoginPhase::AwaitingConfiguration) {
+                        return invalid_data("login acknowledgement arrived before LoginSuccess");
+                    }
+                    send_configuration_disconnect(
+                        &mut connection,
+                        stream,
+                        "Authentication succeeded, but registry and world configuration are not implemented yet.",
+                    )?;
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    return Ok(());
+                }
+                _ => {
+                    return invalid_data("packet is not supported by the current server milestone");
+                }
             }
         }
+    }
+}
+
+fn register_session(
+    sessions: &Arc<PlayerRegistry>,
+    profile: &AuthenticatedProfile,
+) -> Result<SessionRegistrationGuard, &'static str> {
+    sessions
+        .register(profile.clone())
+        .map_err(|error| match error {
+            AuthError::ServerFull => "The server is full.",
+            AuthError::DuplicateUuid | AuthError::DuplicateUsername => {
+                "This player is already connected."
+            }
+            _ => "Could not register player session.",
+        })?;
+    Ok(SessionRegistrationGuard::new(
+        Arc::clone(sessions),
+        profile.uuid,
+    ))
+}
+
+fn send_login_success(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    profile: &AuthenticatedProfile,
+) -> io::Result<()> {
+    // Minestom uses an all-zero telemetry session UUID when no telemetry session is present.
+    let body = LoginSuccessPacket {
+        profile: profile.to_game_profile(),
+        session_id: [0; 16],
+        options: ConnectionOptions::new(0).map_err(codec_io_error)?,
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "LoginSuccessPacket", &body)
+}
+
+fn send_login_disconnect(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    message: &str,
+) -> io::Result<()> {
+    let body = LoginDisconnectPacket {
+        json_component: text_component_json(message),
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "LoginDisconnectPacket", &body)
+}
+
+fn send_configuration_disconnect(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    message: &str,
+) -> io::Result<()> {
+    let body = ConfigurationDisconnectPacket {
+        text: message.to_owned(),
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "DisconnectPacket", &body)
+}
+
+fn text_component_json(message: &str) -> String {
+    serde_json::json!({ "text": message }).to_string()
+}
+
+fn write_named_packet(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    packet_name: &str,
+    body: &[u8],
+) -> io::Result<()> {
+    let frame = connection
+        .encode_packet(packet_name, body)
+        .map_err(transport_io_error)?;
+    stream.write_all(&frame)?;
+    stream.flush()
+}
+
+fn auth_error_message(error: &AuthError) -> &'static str {
+    match error {
+        AuthError::InvalidSignature => "Encryption key exchange failed.",
+        AuthError::Unauthenticated | AuthError::InvalidUsername | AuthError::InvalidProfile => {
+            "Could not verify your Minecraft account session."
+        }
+        AuthError::RateLimited | AuthError::ServiceUnavailable | AuthError::RequestFailed(_) => {
+            "The Minecraft session service is temporarily unavailable."
+        }
+        AuthError::DuplicateUuid | AuthError::DuplicateUsername => {
+            "This player is already connected."
+        }
+        AuthError::ServerFull => "The server is full.",
+        _ => "Authentication failed.",
     }
 }
 
@@ -219,12 +598,21 @@ fn transport_io_error(error: TransportError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-fn status_json(motd: &str, max_players: u32) -> String {
+fn codec_io_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+fn auth_io_error(error: AuthError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+fn status_json(motd: &str, max_players: u32, online_players: u32) -> String {
     format!(
-        "{{\"version\":{{\"name\":\"{}\",\"protocol\":{}}},\"players\":{{\"max\":{},\"online\":0,\"sample\":[]}},\"description\":{{\"text\":\"{}\"}},\"enforcesSecureChat\":false}}",
+        "{{\"version\":{{\"name\":\"{}\",\"protocol\":{}}},\"players\":{{\"max\":{},\"online\":{},\"sample\":[]}},\"description\":{{\"text\":\"{}\"}},\"enforcesSecureChat\":false}}",
         json_escape(MINECRAFT_VERSION),
         PROTOCOL_VERSION,
         max_players,
+        online_players,
         json_escape(motd),
     )
 }
@@ -250,16 +638,6 @@ fn json_escape(value: &str) -> String {
     escaped
 }
 
-#[cfg(test)]
-fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
-    FrameIo::read(stream, maximum)
-}
-
-#[cfg(test)]
-fn write_frame(stream: &mut TcpStream, packet: &[u8], maximum: usize) -> io::Result<()> {
-    FrameIo::write(stream, packet, maximum)
-}
-
 fn invalid_data<T>(message: &'static str) -> io::Result<T> {
     Err(io::Error::new(io::ErrorKind::InvalidData, message))
 }
@@ -267,75 +645,345 @@ fn invalid_data<T>(message: &'static str) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{
+        derive_session_keys, ClientLoginStartPacket, EncryptionRequestPacket, LoginSuccessPacket,
+    };
+    use std::net::IpAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn send_packet(stream: &mut TcpStream, packet: &PacketBuffer) -> io::Result<()> {
-        write_frame(stream, packet.as_bytes(), DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
+    const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+
+    struct MockVerifier {
+        calls: AtomicUsize,
+        profile: AuthenticatedProfile,
     }
 
-    fn read_test_frame(stream: &mut TcpStream) -> io::Result<PacketBuffer> {
-        Ok(PacketBuffer::from_bytes(FrameIo::read(
-            stream,
-            DEFAULT_MAX_PRE_AUTH_PACKET_SIZE,
-        )?))
+    impl SessionVerifier for MockVerifier {
+        fn has_joined(
+            &self,
+            username: &str,
+            _server_digest: &str,
+            _client_ip: Option<IpAddr>,
+        ) -> Result<AuthenticatedProfile, AuthError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if !self.profile.name.eq_ignore_ascii_case(username) {
+                return Err(AuthError::InvalidProfile);
+            }
+            Ok(self.profile.clone())
+        }
+    }
+
+    fn runtime(
+        online_mode: bool,
+        key_pair: Arc<X25519KeyPair>,
+        verifier: Arc<MockVerifier>,
+    ) -> ServerRuntime {
+        ServerRuntime {
+            online_mode,
+            server_key_pair: key_pair,
+            session_verifier: verifier,
+            sessions: Arc::new(PlayerRegistry::new(4)),
+        }
+    }
+
+    fn send_packet(stream: &mut TcpStream, packet_id: i32, body: &[u8]) -> io::Result<()> {
+        let mut packet = PacketBuffer::new();
+        packet.write_varint(packet_id);
+        packet.write_bytes(body);
+        FrameIo::write(stream, packet.as_bytes(), DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
+    }
+
+    fn read_packet(stream: &mut TcpStream) -> io::Result<(i32, Vec<u8>)> {
+        let frame = FrameIo::read(stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)?;
+        let mut packet = PacketBuffer::from_bytes(frame);
+        let packet_id = packet.read_varint().map_err(codec_io_error)?;
+        let body = packet.as_bytes()[packet.read_index()..].to_vec();
+        Ok((packet_id, body))
+    }
+
+    fn start_server(
+        config: ServerConfig,
+        runtime: ServerRuntime,
+    ) -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test listener");
+        let address = listener.local_addr().expect("listener address");
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept client");
+            handle_connection(&mut stream, &config, &runtime).expect("handle client");
+        });
+        (address, worker)
+    }
+
+    fn send_handshake(stream: &mut TcpStream, intent: i32) {
+        let mut handshake = PacketBuffer::new();
+        handshake.write_varint(PROTOCOL_VERSION);
+        handshake.write_string("localhost");
+        handshake.write_u16(25565);
+        handshake.write_varint(intent);
+        send_packet(stream, 0, handshake.as_bytes()).expect("send handshake");
+    }
+
+    fn login_start(username: &str, uuid: [u8; 16]) -> Vec<u8> {
+        ClientLoginStartPacket {
+            username: username.to_owned(),
+            profile_id: uuid,
+        }
+        .encode()
+        .expect("encode login start")
     }
 
     #[test]
     fn status_and_ping_round_trip_over_tcp() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test listener");
-        let address = listener.local_addr().expect("listener address");
+        let verifier = Arc::new(MockVerifier {
+            calls: AtomicUsize::new(0),
+            profile: AuthenticatedProfile::offline("TestPlayer", [1; 16]).unwrap(),
+        });
+        let runtime = runtime(false, Arc::new(X25519KeyPair::generate()), verifier);
         let config = ServerConfig {
-            bind_address: address,
             motd: "Rust \"server\" ✓".to_owned(),
             ..ServerConfig::default()
         };
-
-        let worker = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept client");
-            handle_connection(&mut stream, &config).expect("handle status client");
-        });
+        let (address, worker) = start_server(config, runtime);
 
         let mut client = TcpStream::connect(address).expect("connect test client");
         client
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .expect("set test read timeout");
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
+        send_handshake(&mut client, 1);
+        send_packet(&mut client, 0, &[]).expect("send status request");
 
-        let mut handshake = PacketBuffer::new();
-        handshake.write_varint(0);
-        handshake.write_varint(PROTOCOL_VERSION);
-        handshake.write_string("localhost");
-        handshake.write_u16(25565);
-        handshake.write_varint(1);
-        send_packet(&mut client, &handshake).expect("send handshake");
-
-        let mut status_request = PacketBuffer::new();
-        status_request.write_varint(0);
-        send_packet(&mut client, &status_request).expect("send status request");
-
-        let mut status_response = read_test_frame(&mut client).expect("read status response");
-        assert_eq!(status_response.read_varint(), Ok(0));
-        let json = status_response
-            .read_string(DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
-            .expect("status JSON");
-        assert!(json.contains("\"protocol\":779"));
-        assert!(json.contains("Rust \\\"server\\\" ✓"));
+        let (status_id, status_body) = read_packet(&mut client).expect("read status response");
+        assert_eq!(status_id, 0);
+        let status = StatusResponsePacket::decode(&status_body).expect("status JSON");
+        assert!(status.json_response.contains("\"protocol\":779"));
+        assert!(status.json_response.contains("\"online\":0"));
+        assert!(status.json_response.contains("Rust \\\"server\\\" ✓"));
 
         let ping_payload = 0x0123_4567_89ab_cdef_i64;
-        let mut ping = PacketBuffer::new();
-        ping.write_varint(1);
-        ping.write_i64(ping_payload);
-        send_packet(&mut client, &ping).expect("send ping");
-
-        let mut pong = read_test_frame(&mut client).expect("read pong");
-        assert_eq!(pong.read_varint(), Ok(1));
-        assert_eq!(pong.read_i64(), Ok(ping_payload));
-        assert_eq!(pong.remaining(), 0);
+        send_packet(&mut client, 1, &ping_payload.to_be_bytes()).expect("send ping");
+        let (pong_id, pong_body) = read_packet(&mut client).expect("read pong");
+        assert_eq!(pong_id, 1);
+        assert_eq!(PingPacket::decode(&pong_body).unwrap().number, ping_payload);
         worker.join().expect("server worker");
     }
 
     #[test]
+    fn offline_login_sends_login_success_then_explicit_configuration_disconnect() {
+        let verifier = Arc::new(MockVerifier {
+            calls: AtomicUsize::new(0),
+            profile: AuthenticatedProfile::offline("LocalPlayer", [1; 16]).unwrap(),
+        });
+        let runtime = runtime(false, Arc::new(X25519KeyPair::generate()), verifier.clone());
+        let sessions = Arc::clone(&runtime.sessions);
+        let config = ServerConfig {
+            online_mode: false,
+            ..ServerConfig::default()
+        };
+        let (address, worker) = start_server(config, runtime);
+
+        let mut client = TcpStream::connect(address).expect("connect test client");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
+        send_handshake(&mut client, 2);
+        send_packet(&mut client, 0, &login_start("LocalPlayer", [0x44; 16]))
+            .expect("send login start");
+
+        let (login_success_id, body) = read_packet(&mut client).expect("read login success");
+        assert_eq!(login_success_id, 2);
+        let success = LoginSuccessPacket::decode(&body).expect("decode login success");
+        assert_eq!(success.profile.name, "LocalPlayer");
+        assert_eq!(success.profile.uuid, [0x44; 16]);
+        assert_eq!(success.options.bits(), 0);
+        assert_eq!(sessions.len(), Ok(1));
+        assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
+
+        send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
+        let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
+        assert_eq!(disconnect_id, 2);
+        let disconnect =
+            ConfigurationDisconnectPacket::decode(&body).expect("decode configuration component");
+        assert!(disconnect.text.contains("registry and world configuration"));
+        worker.join().expect("server worker");
+        assert_eq!(sessions.len(), Ok(0));
+    }
+
+    #[test]
+    fn online_login_requests_key_exchange_and_rejects_bad_signature_before_mojang() {
+        let verifier = Arc::new(MockVerifier {
+            calls: AtomicUsize::new(0),
+            profile: AuthenticatedProfile::offline("OnlinePlayer", [2; 16]).unwrap(),
+        });
+        let runtime = runtime(true, Arc::new(X25519KeyPair::generate()), verifier.clone());
+        let sessions = Arc::clone(&runtime.sessions);
+        let config = ServerConfig {
+            online_mode: true,
+            ..ServerConfig::default()
+        };
+        let (address, worker) = start_server(config, runtime);
+
+        let mut client = TcpStream::connect(address).expect("connect test client");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
+        send_handshake(&mut client, 2);
+        send_packet(&mut client, 0, &login_start("OnlinePlayer", [0; 16]))
+            .expect("send login start");
+
+        let (request_id, body) = read_packet(&mut client).expect("read encryption request");
+        assert_eq!(request_id, 1);
+        let request = EncryptionRequestPacket::decode(&body).expect("decode encryption request");
+        assert!(request.should_authenticate);
+        assert_eq!(request.public_key.len(), 44);
+
+        let client_key_pair = X25519KeyPair::generate();
+        let response = ClientEncryptionResponsePacket {
+            public_key: client_key_pair.public_key_x509(),
+            signature: [0xA5; 32],
+        }
+        .encode()
+        .expect("encode invalid encryption response");
+        send_packet(&mut client, 1, &response).expect("send encryption response");
+
+        let (disconnect_id, body) = read_packet(&mut client).expect("read auth disconnect");
+        assert_eq!(disconnect_id, 0);
+        let disconnect = LoginDisconnectPacket::decode(&body).expect("decode login disconnect");
+        assert!(disconnect
+            .json_component
+            .contains("Encryption key exchange failed"));
+        assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
+        worker.join().expect("server worker");
+        assert_eq!(sessions.len(), Ok(0));
+    }
+
+    #[test]
+    fn valid_online_signature_activates_encryption_and_checks_mojang_session() {
+        let server_key_pair = Arc::new(X25519KeyPair::generate());
+        let verifier = Arc::new(MockVerifier {
+            calls: AtomicUsize::new(0),
+            profile: AuthenticatedProfile {
+                uuid: [0x77; 16],
+                name: "OnlinePlayer".to_owned(),
+                properties: Vec::new(),
+            },
+        });
+        let runtime = runtime(true, Arc::clone(&server_key_pair), verifier.clone());
+        let sessions = Arc::clone(&runtime.sessions);
+        let config = ServerConfig {
+            online_mode: true,
+            ..ServerConfig::default()
+        };
+        let (address, worker) = start_server(config, runtime);
+
+        let mut client = TcpStream::connect(address).expect("connect test client");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
+        send_handshake(&mut client, 2);
+        send_packet(&mut client, 0, &login_start("OnlinePlayer", [0; 16]))
+            .expect("send login start");
+
+        let (request_id, body) = read_packet(&mut client).expect("read encryption request");
+        assert_eq!(request_id, 1);
+        let request = EncryptionRequestPacket::decode(&body).expect("decode encryption request");
+        let client_key_pair = X25519KeyPair::generate();
+        let keys = derive_session_keys(
+            &server_key_pair,
+            "",
+            "OnlinePlayer",
+            &client_key_pair.public_key_x509(),
+            PROTOCOL_VERSION,
+            request.salt,
+            true,
+        )
+        .expect("derive valid exchange keys");
+        let response = ClientEncryptionResponsePacket {
+            public_key: client_key_pair.public_key_x509(),
+            signature: keys.signature,
+        }
+        .encode()
+        .expect("encode valid encryption response");
+        send_packet(&mut client, 1, &response).expect("send encryption response");
+
+        let (options_id, body) = read_packet(&mut client).expect("read apply-options");
+        assert_eq!(options_id, 6);
+        let options = ApplyOptionsPacket::decode(&body).expect("decode apply-options");
+        assert!(options.options.encryption());
+
+        send_packet(&mut client, 5, &[]).expect("confirm applied options");
+        let mut encrypted_login_success = [0_u8; 256];
+        let count = client
+            .read(&mut encrypted_login_success)
+            .expect("read encrypted login success");
+        assert!(
+            count > 0,
+            "server must send encrypted LoginSuccess after options ack"
+        );
+        assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(sessions.len(), Ok(1));
+
+        drop(client);
+        worker.join().expect("server worker");
+        assert_eq!(sessions.len(), Ok(0));
+    }
+
+    #[test]
+    fn rejects_invalid_server_configuration() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind address");
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+
+        assert_eq!(
+            Server::bind(ServerConfig {
+                bind_address: address,
+                max_connections: 0,
+                ..ServerConfig::default()
+            })
+            .err()
+            .unwrap()
+            .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            Server::bind(ServerConfig {
+                bind_address: address,
+                max_players: 0,
+                ..ServerConfig::default()
+            })
+            .err()
+            .unwrap()
+            .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            Server::bind(ServerConfig {
+                bind_address: address,
+                max_packet_size: 0,
+                ..ServerConfig::default()
+            })
+            .err()
+            .unwrap()
+            .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            Server::bind(ServerConfig {
+                bind_address: address,
+                socket_timeout: Duration::ZERO,
+                ..ServerConfig::default()
+            })
+            .err()
+            .unwrap()
+            .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
     fn status_description_json_escapes_controls_and_quotes() {
-        let json = status_json("line 1\nline \"2\"", 10);
+        let json = status_json("line 1\nline \"2\"", 10, 3);
         assert!(json.contains("line 1\\nline \\\"2\\\""));
+        assert!(json.contains("\"online\":3"));
     }
 
     #[test]
@@ -344,7 +992,7 @@ mod tests {
         let address = listener.local_addr().expect("listener address");
         let worker = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept client");
-            read_frame(&mut stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
+            FrameIo::read(&mut stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
         });
 
         let mut client = TcpStream::connect(address).expect("connect test client");
@@ -356,42 +1004,5 @@ mod tests {
             .expect("frame reader")
             .expect_err("frame must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn login_intent_returns_a_protocol_disconnect_instead_of_fake_success() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test listener");
-        let address = listener.local_addr().expect("listener address");
-        let config = ServerConfig {
-            bind_address: address,
-            ..ServerConfig::default()
-        };
-
-        let worker = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept client");
-            handle_connection(&mut stream, &config).expect("send login disconnect");
-        });
-
-        let mut client = TcpStream::connect(address).expect("connect test client");
-        client
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .expect("set test read timeout");
-
-        let mut handshake = PacketBuffer::new();
-        handshake.write_varint(0);
-        handshake.write_varint(PROTOCOL_VERSION);
-        handshake.write_string("localhost");
-        handshake.write_u16(25565);
-        handshake.write_varint(2);
-        send_packet(&mut client, &handshake).expect("send login handshake");
-
-        let mut disconnect = read_test_frame(&mut client).expect("read login disconnect");
-        assert_eq!(disconnect.read_varint(), Ok(0));
-        let component = disconnect
-            .read_string(DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
-            .expect("disconnect component");
-        assert!(component.contains("login/gameplay is not implemented yet"));
-        assert_eq!(disconnect.remaining(), 0);
-        worker.join().expect("server worker");
     }
 }
