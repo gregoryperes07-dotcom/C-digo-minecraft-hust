@@ -13,8 +13,10 @@ use std::thread;
 use std::time::Duration;
 
 use crate::network::PacketBuffer;
+#[cfg(test)]
+use crate::protocol::FrameIo;
 use crate::protocol::{
-    FrameIo, Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket, ProtocolConnection,
+    Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket, ProtocolConnection,
     ProtocolRole, StatusResponsePacket, TransportError,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
