@@ -267,7 +267,10 @@ mod tests {
     }
 
     fn read_test_frame(stream: &mut TcpStream) -> io::Result<PacketBuffer> {
-        Ok(PacketBuffer::from_bytes(FrameIo::read(stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)?))
+        Ok(PacketBuffer::from_bytes(FrameIo::read(
+            stream,
+            DEFAULT_MAX_PRE_AUTH_PACKET_SIZE,
+        )?))
     }
 
     #[test]

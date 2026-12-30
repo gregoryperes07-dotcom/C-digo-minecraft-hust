@@ -239,7 +239,8 @@ impl PacketBuffer {
     ///
     /// Panics only if the encoded byte length cannot be represented by a protocol VarInt.
     pub fn write_string(&mut self, value: &str) {
-        self.try_write_string(value).expect("string length must fit a positive protocol VarInt");
+        self.try_write_string(value)
+            .expect("string length must fit a positive protocol VarInt");
     }
 
     /// Writes a UTF-8 string, returning an error instead of panicking for unrepresentable lengths.
