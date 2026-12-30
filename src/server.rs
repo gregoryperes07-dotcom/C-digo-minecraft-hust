@@ -853,8 +853,10 @@ fn invalid_data<T>(message: &'static str) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::ConnectionState;
     use crate::protocol::{
         derive_session_keys, ClientLoginStartPacket, EncryptionRequestPacket, LoginSuccessPacket,
+        PacketDirection, PacketRegistry,
     };
     use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -891,6 +893,8 @@ mod tests {
             server_key_pair: key_pair,
             session_verifier: verifier,
             sessions: Arc::new(PlayerRegistry::new(4)),
+            bootstrap: Arc::new(BootstrapAssets::load_embedded().expect("pinned bootstrap snapshot")),
+            next_entity_id: Arc::new(AtomicU32::new(1)),
         }
     }
 
@@ -976,13 +980,14 @@ mod tests {
     }
 
     #[test]
-    fn offline_login_sends_login_success_then_explicit_configuration_disconnect() {
+    fn offline_login_transfers_vanilla_registries_and_joins_flat_world() {
         let verifier = Arc::new(MockVerifier {
             calls: AtomicUsize::new(0),
             profile: AuthenticatedProfile::offline("LocalPlayer", [1; 16]).unwrap(),
         });
         let runtime = runtime(false, Arc::new(X25519KeyPair::generate()), verifier.clone());
         let sessions = Arc::clone(&runtime.sessions);
+        let bootstrap = Arc::clone(&runtime.bootstrap);
         let config = ServerConfig {
             online_mode: false,
             ..ServerConfig::default()
@@ -1012,10 +1017,7 @@ mod tests {
         assert_eq!(brand_id, 1);
         let mut brand = PacketBuffer::from_bytes(body);
         assert_eq!(brand.read_string(64).unwrap(), "minecraft:brand");
-        assert_eq!(
-            brand.read_byte_array(64).unwrap().as_slice(),
-            b"Minestom-RS"
-        );
+        assert_eq!(brand.read_byte_array(64).unwrap().as_slice(), b"Minestom-RS");
         assert_eq!(brand.remaining(), 0);
 
         let (features_id, body) = read_packet(&mut client).expect("read enabled features");
@@ -1042,11 +1044,75 @@ mod tests {
         .expect("encode known packs response");
         send_packet(&mut client, 7, &response).expect("send known packs response");
 
-        let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
-        assert_eq!(disconnect_id, 2);
-        let disconnect =
-            ConfigurationDisconnectPacket::decode(&body).expect("decode configuration component");
-        assert!(disconnect.text.contains("registry snapshot is not bundled"));
+        assert_eq!(bootstrap.registries.registries.len(), 32);
+        for expected in &bootstrap.registries.registries {
+            let (packet_id, body) = read_packet(&mut client).expect("read registry data");
+            assert_eq!(packet_id, 7);
+            let mut registry = PacketBuffer::from_bytes(body);
+            assert_eq!(registry.read_string(32_767).unwrap(), expected.registry_id);
+            let entries = registry.read_varint().unwrap();
+            assert_eq!(entries as usize, expected.entry_count);
+            assert!(registry.remaining() > 0 || entries == 0);
+        }
+
+        let (tags_id, tags_body) = read_packet(&mut client).expect("read tags packet");
+        assert_eq!(tags_id, 14);
+        assert_eq!(tags_body, bootstrap.registries.tags_body);
+
+        let (finish_id, finish_body) = read_packet(&mut client).expect("read finish configuration");
+        assert_eq!(finish_id, 3);
+        assert!(finish_body.is_empty());
+
+        send_packet(&mut client, 3, &[]).expect("send client finish configuration");
+
+        let registry = PacketRegistry::vanilla_26_4_1();
+        let expected_id = |name: &str| {
+            registry
+                .by_name(ConnectionState::Play, PacketDirection::Clientbound, name)
+                .expect("known play packet ID")
+        };
+        let initial_play_packets = [
+            "JoinGamePacket",
+            "ServerDifficultyPacket",
+            "SpawnPositionPacket",
+            "PlayerAbilitiesPacket",
+            "UpdateViewDistancePacket",
+            "PlayerPositionAndLookPacket",
+            "ChangeGameStatePacket",
+            "UpdateViewPositionPacket",
+            "ChunkBatchStartPacket",
+        ];
+        for name in initial_play_packets {
+            let (packet_id, body) = read_packet(&mut client).expect("read play bootstrap packet");
+            assert_eq!(packet_id, expected_id(name), "wrong packet ID for {name}");
+            if name == "JoinGamePacket" {
+                let mut join = PacketBuffer::from_bytes(body);
+                assert_eq!(join.read_i32().unwrap(), 1, "entity ID is assigned");
+            }
+        }
+
+        let chunk_id = expected_id("ChunkDataPacket");
+        let mut seen_chunks = std::collections::HashSet::new();
+        for _ in 0..49 {
+            let (packet_id, body) = read_packet(&mut client).expect("read flat-world chunk");
+            assert_eq!(packet_id, chunk_id);
+            assert!(body.len() > 8_000, "chunk packet contains section and lighting data");
+            let mut chunk = PacketBuffer::from_bytes(body);
+            let x = chunk.read_i32().unwrap();
+            let z = chunk.read_i32().unwrap();
+            assert!((-3..=3).contains(&x));
+            assert!((-3..=3).contains(&z));
+            assert!(seen_chunks.insert((x, z)), "duplicate chunk ({x}, {z})");
+        }
+        assert_eq!(seen_chunks.len(), 49);
+
+        let (batch_id, batch_body) = read_packet(&mut client).expect("read chunk batch completion");
+        assert_eq!(batch_id, expected_id("ChunkBatchFinishedPacket"));
+        let mut batch = PacketBuffer::from_bytes(batch_body);
+        assert_eq!(batch.read_varint().unwrap(), 49);
+        assert_eq!(batch.remaining(), 0);
+
+        drop(client);
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
     }

@@ -130,6 +130,18 @@ pub struct BootstrapAssets {
 }
 
 impl BootstrapAssets {
+    /// Largest payload body that must fit into one protocol frame.
+    pub fn minimum_packet_size(&self) -> usize {
+        self.registries
+            .registries
+            .iter()
+            .map(|registry| registry.body.len())
+            .chain(std::iter::once(self.registries.tags_body.len()))
+            .chain(self.play.packets.values().map(Vec::len))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Loads the checked-in, version-pinned snapshot generated from upstream Minestom.
     pub fn load_embedded() -> io::Result<Self> {
         Self::parse(
@@ -548,6 +560,16 @@ fn invalid_error(message: &'static str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_snapshot_contains_complete_vanilla_registry_and_play_templates() {
+        let assets = BootstrapAssets::load_embedded().expect("pinned snapshot is valid");
+        assert_eq!(assets.registries.registries.len(), 32);
+        assert_eq!(assets.registries.tag_registry_count, 37);
+        assert_eq!(assets.play.len(), 12);
+        assert!(assets.minimum_packet_size() > 8_192);
+        assert!(assets.play.packet("ChunkDataPacket").unwrap().len() > 8);
+    }
 
     #[test]
     fn rejects_bad_magic_protocol_and_truncated_headers() {
