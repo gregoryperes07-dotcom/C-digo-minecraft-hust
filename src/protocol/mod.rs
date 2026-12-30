@@ -12,7 +12,7 @@ pub mod registry;
 mod vanilla_registry;
 pub use compression::{CompressionConfig, CompressionError};
 pub use connection::{ConnectionMachine, Handshake, HandshakeIntent, StateError};
-pub use crypto::{Aes128Cfb8, CryptoError, X25519KeyPair};
+pub use crypto::{x25519_public_key_from_x509, Aes128Cfb8, CryptoError, X25519KeyPair};
 pub use frame::{FrameDecoder, FrameError, FrameIo};
 pub use packets::{
     ApplyOptionsPacket, ClientEncryptionResponsePacket, ClientLoginStartPacket,
