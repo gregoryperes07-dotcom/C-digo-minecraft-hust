@@ -34,6 +34,14 @@ performed by GitHub Actions. The CI workflow generates and commits
 and runs Clippy with warnings denied. A module milestone is accepted only after
 the final pull-request head has a green run.
 
+## Registry data source
+
+The upstream Minestom 26.4.1 version catalog pins
+`net.minestom:data:26.4.1-rv1` from Maven Central (Apache-2.0). This identifies
+the matching game-data artifact for the next extraction step. The artifact has
+not yet been unpacked into Rust registry constants or integrated into runtime
+registry serialization. Do not send empty or fabricated registry payloads.
+
 ## Known intentional limitation
 
 The TCP server supports status/ping, online/offline login, encrypted online

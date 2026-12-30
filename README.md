@@ -51,6 +51,11 @@ provided as the first argument. Authentication defaults to **online mode**.
 Use `--offline` only on a private/trusted network; offline names/UUIDs are not
 proof of account ownership. `--online` explicitly restores online mode.
 
+The exact upstream registry-data artifact pinned by Minestom 26.4.1 is
+`net.minestom:data:26.4.1-rv1` (Apache-2.0). Its payload still needs to be
+extracted, validated, and ported into the Rust runtime; this repository does not
+yet bundle that registry snapshot.
+
 The server completes login, negotiates known packs and enabled features, then
 disconnects with an explicit message because the complete 26.4.1 vanilla
 registry snapshot, tags, spawning instance, and play-state systems are still
