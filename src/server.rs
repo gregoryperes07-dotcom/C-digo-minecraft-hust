@@ -233,7 +233,7 @@ enum LoginPhase {
     },
     AwaitingOptionsApplied {
         profile: AuthenticatedProfile,
-        keys: crate::protocol::SessionKeys,
+        keys: Box<crate::protocol::SessionKeys>,
     },
     AwaitingConfiguration,
     Closed,
@@ -443,7 +443,10 @@ fn handle_connection(
                         "ApplyOptionsPacket",
                         &apply_options,
                     )?;
-                    phase = LoginPhase::AwaitingOptionsApplied { profile, keys };
+                    phase = LoginPhase::AwaitingOptionsApplied {
+                        profile,
+                        keys: Box::new(keys),
+                    };
                 }
                 "ClientOptionsAppliedPacket" => {
                     ClientOptionsAppliedPacket::decode(&packet.body).map_err(codec_io_error)?;
@@ -459,7 +462,7 @@ fn handle_connection(
 
                     let crate::protocol::SessionKeys {
                         encrypt, decrypt, ..
-                    } = keys;
+                    } = *keys;
                     if let Err(error) = connection.enable_encryption(decrypt, encrypt) {
                         return Err(transport_io_error(error));
                     }
