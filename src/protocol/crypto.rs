@@ -170,7 +170,7 @@ pub fn derive_session_keys(
     hkdf.expand(format!("verify;{peers}").as_bytes(), &mut integrity_key)
         .map_err(|_| CryptoError::KeyDerivationFailed)?;
 
-    let mut integrity = Hmac::<Sha256>::new_from_slice(&integrity_key)
+    let mut integrity = <Hmac<Sha256> as Mac>::new_from_slice(&integrity_key)
         .map_err(|_| CryptoError::KeyDerivationFailed)?;
     integrity.update(&protocol_version.to_be_bytes());
     integrity.update(b"+");
@@ -189,7 +189,7 @@ pub fn derive_session_keys(
     let mut signature = [0_u8; 32];
     signature.copy_from_slice(&signature_bytes);
 
-    let mut authentication = Hmac::<Sha256>::new_from_slice(&authentication_key)
+    let mut authentication = <Hmac<Sha256> as Mac>::new_from_slice(&authentication_key)
         .map_err(|_| CryptoError::KeyDerivationFailed)?;
     authentication.update(&server_public);
     authentication.update(b"+");
