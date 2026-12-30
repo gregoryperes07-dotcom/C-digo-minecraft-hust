@@ -2,13 +2,13 @@
 //!
 //! The login path implements the 26.4.1 handshake, optional X25519/Mojang online
 //! authentication, offline profiles when explicitly enabled, and the negotiated
-//! encryption-option activation. Configuration/world bootstrap is intentionally
-//! not faked: the server disconnects clearly after LoginSuccess until registries
-//! and a playable instance are available.
+//! encryption-option activation. Configuration sends the upstream brand,
+//! known-pack and feature negotiation, the pinned vanilla registries/tags,
+//! and a minimal flat-world chunk bootstrap. Gameplay handlers remain separate.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -19,20 +19,23 @@ use crate::auth::{
     authenticate_online, AuthError, AuthenticatedProfile, MojangSessionServer, PlayerRegistry,
     SessionVerifier,
 };
-#[cfg(test)]
+use crate::bootstrap::BootstrapAssets;
 use crate::network::PacketBuffer;
 #[cfg(test)]
 use crate::protocol::FrameIo;
 use crate::protocol::{
     derive_session_keys, ApplyOptionsPacket, ClientEncryptionResponsePacket,
     ClientLoginAcknowledgedPacket, ClientLoginStartPacket, ClientOptionsAppliedPacket,
-    ConfigurationDisconnectPacket, ConnectionOptions, EncryptionRequestPacket, Handshake,
-    HandshakeIntent, LoginDisconnectPacket, LoginSuccessPacket, PingPacket, ProtocolConnection,
-    ProtocolRole, StatusResponsePacket, TransportError, X25519KeyPair,
+    ClientSelectKnownPacksPacket, ConfigurationDisconnectPacket, ConnectionOptions,
+    EncryptionRequestPacket, Handshake, HandshakeIntent, KnownPackEntry, LoginDisconnectPacket,
+    LoginSuccessPacket, PingPacket, ProtocolConnection, ProtocolRole, SelectKnownPacksPacket,
+    StatusResponsePacket, TransportError, UpdateEnabledFeaturesPacket, X25519KeyPair,
 };
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
-/// Default maximum frame size before authentication, matching Minestom's 8192-byte default.
+/// Conservative upper bound for a single Minecraft packet frame (including its packet ID).
+pub const DEFAULT_MAX_PACKET_SIZE: usize = 256 * 1024;
+/// Reference pre-authentication frame limit; status/login clients are normally far below this.
 pub const DEFAULT_MAX_PRE_AUTH_PACKET_SIZE: usize = 8_192;
 
 /// Runtime configuration for the TCP server.
@@ -46,7 +49,7 @@ pub struct ServerConfig {
     pub max_players: u32,
     /// Maximum number of simultaneous TCP clients accepted.
     pub max_connections: usize,
-    /// Maximum permitted packet frame size.
+    /// Maximum permitted packet frame size, including large configuration registry packets.
     pub max_packet_size: usize,
     /// Read and write timeout for a connected socket.
     pub socket_timeout: Duration,
@@ -62,8 +65,8 @@ impl Default for ServerConfig {
             bind_address: SocketAddr::from(([0, 0, 0, 0], 25565)),
             motd: "Minestom-RS".to_owned(),
             max_players: 20,
-            max_connections: 256,
-            max_packet_size: DEFAULT_MAX_PRE_AUTH_PACKET_SIZE,
+            max_connections: 64,
+            max_packet_size: DEFAULT_MAX_PACKET_SIZE,
             socket_timeout: Duration::from_secs(15),
             online_mode: true,
         }
@@ -76,17 +79,32 @@ struct ServerRuntime {
     server_key_pair: Arc<X25519KeyPair>,
     session_verifier: Arc<dyn SessionVerifier>,
     sessions: Arc<PlayerRegistry>,
+    bootstrap: Arc<BootstrapAssets>,
+    next_entity_id: Arc<AtomicU32>,
 }
 
 impl ServerRuntime {
     fn new(config: &ServerConfig) -> io::Result<Self> {
         let session_verifier = MojangSessionServer::new(Duration::from_secs(5))
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let bootstrap = Arc::new(BootstrapAssets::load_embedded()?);
+        let minimum_packet_size = bootstrap.minimum_packet_size();
+        if config.max_packet_size < minimum_packet_size.saturating_add(5) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "max_packet_size must be at least {} bytes for the pinned 26.4.1 registry snapshot",
+                    minimum_packet_size.saturating_add(5)
+                ),
+            ));
+        }
         Ok(Self {
             online_mode: config.online_mode,
             server_key_pair: Arc::new(X25519KeyPair::generate()),
             session_verifier: Arc::new(session_verifier),
             sessions: Arc::new(PlayerRegistry::new(config.max_players as usize)),
+            bootstrap,
+            next_entity_id: Arc::new(AtomicU32::new(1)),
         })
     }
 }
@@ -236,6 +254,9 @@ enum LoginPhase {
         keys: Box<crate::protocol::SessionKeys>,
     },
     AwaitingConfiguration,
+    AwaitingKnownPacks,
+    AwaitingFinishConfiguration,
+    Playing,
     Closed,
 }
 
@@ -264,6 +285,20 @@ fn handle_connection(
             .map_err(transport_io_error)?;
 
         while let Some(packet) = connection.next_packet().map_err(transport_io_error)? {
+            if matches!(
+                &phase,
+                LoginPhase::AwaitingHandshake
+                    | LoginPhase::Status
+                    | LoginPhase::AwaitingLoginStart
+                    | LoginPhase::AwaitingEncryption { .. }
+                    | LoginPhase::AwaitingOptionsApplied { .. }
+            ) && packet.body.len() > DEFAULT_MAX_PRE_AUTH_PACKET_SIZE
+            {
+                return invalid_data(
+                    "pre-authentication packet exceeds the 8192-byte safety limit",
+                );
+            }
+
             match packet.descriptor.name.as_str() {
                 "ClientHandshakePacket" => {
                     if !matches!(&phase, LoginPhase::AwaitingHandshake) {
@@ -483,13 +518,75 @@ fn handle_connection(
                     if !matches!(&phase, LoginPhase::AwaitingConfiguration) {
                         return invalid_data("login acknowledgement arrived before LoginSuccess");
                     }
-                    send_configuration_disconnect(
+                    send_configuration_start(&mut connection, stream)?;
+                    phase = LoginPhase::AwaitingKnownPacks;
+                }
+                "ClientSelectKnownPacksPacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingKnownPacks) {
+                        return invalid_data(
+                            "known-pack response arrived before the server request",
+                        );
+                    }
+                    let known_packs = ClientSelectKnownPacksPacket::decode(&packet.body)
+                        .map_err(codec_io_error)?;
+                    let requested_pack = KnownPackEntry {
+                        namespace: "minecraft".to_owned(),
+                        id: "core".to_owned(),
+                        version: MINECRAFT_VERSION.to_owned(),
+                    };
+                    if known_packs
+                        .entries
+                        .iter()
+                        .any(|entry| entry != &requested_pack)
+                    {
+                        send_configuration_disconnect(
+                            &mut connection,
+                            stream,
+                            "The client returned a known pack that the server did not request.",
+                        )?;
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                        return Ok(());
+                    }
+                    send_configuration_payloads(
                         &mut connection,
                         stream,
-                        "Authentication succeeded, but registry and world configuration are not implemented yet.",
+                        &runtime.bootstrap.registries,
                     )?;
-                    let _ = stream.shutdown(std::net::Shutdown::Write);
-                    return Ok(());
+                    phase = LoginPhase::AwaitingFinishConfiguration;
+                }
+                "ClientFinishConfigurationPacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingFinishConfiguration)
+                        || !packet.body.is_empty()
+                    {
+                        return invalid_data(
+                            "client finished configuration before registry transfer completed",
+                        );
+                    }
+                    send_play_bootstrap(
+                        &mut connection,
+                        stream,
+                        &runtime.bootstrap,
+                        runtime.online_mode,
+                        &runtime.next_entity_id,
+                    )?;
+                    stream.set_read_timeout(None)?;
+                    phase = LoginPhase::Playing;
+                }
+                "ClientSettingsPacket" | "ClientPluginMessagePacket" => {
+                    if !matches!(
+                        &phase,
+                        LoginPhase::AwaitingKnownPacks
+                            | LoginPhase::AwaitingFinishConfiguration
+                            | LoginPhase::Playing
+                    ) {
+                        return invalid_data(
+                            "client settings/plugin message arrived outside configuration or play",
+                        );
+                    }
+                }
+                _ if matches!(&phase, LoginPhase::Playing) => {
+                    // Packet IDs and frame bounds have already been validated by ProtocolConnection.
+                    // Gameplay handlers (movement, chat, inventory, entities) are the next milestone.
                 }
                 _ => {
                     return invalid_data("packet is not supported by the current server milestone");
@@ -497,6 +594,130 @@ fn handle_connection(
             }
         }
     }
+}
+
+fn send_configuration_start(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    // PluginMessage brand payload: channel string followed by a VarInt byte array.
+    let mut brand = PacketBuffer::new();
+    brand
+        .try_write_string("minecraft:brand")
+        .map_err(codec_io_error)?;
+    brand
+        .write_byte_array(b"Minestom-RS")
+        .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "PluginMessagePacket", brand.as_bytes())?;
+
+    let known_packs = SelectKnownPacksPacket {
+        entries: vec![KnownPackEntry {
+            namespace: "minecraft".to_owned(),
+            id: "core".to_owned(),
+            version: MINECRAFT_VERSION.to_owned(),
+        }],
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "SelectKnownPacksPacket", &known_packs)?;
+
+    let features = UpdateEnabledFeaturesPacket {
+        features: vec!["minecraft:vanilla".to_owned()],
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "UpdateEnabledFeaturesPacket", &features)
+}
+fn send_configuration_payloads(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    registries: &crate::bootstrap::RegistrySnapshot,
+) -> io::Result<()> {
+    for registry in &registries.registries {
+        write_named_packet(connection, stream, "RegistryDataPacket", &registry.body)?;
+    }
+    write_named_packet(connection, stream, "TagsPacket", &registries.tags_body)?;
+    write_named_packet(connection, stream, "FinishConfigurationPacket", &[])
+}
+
+fn send_play_bootstrap(
+    connection: &mut ProtocolConnection,
+    stream: &mut TcpStream,
+    assets: &BootstrapAssets,
+    online_mode: bool,
+    next_entity_id: &AtomicU32,
+) -> io::Result<()> {
+    let next_id = next_entity_id
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            (current > 0 && current < i32::MAX as u32).then_some(current + 1)
+        })
+        .map_err(|_| io::Error::other("entity ID space is exhausted"))?;
+    let join_name = if online_mode {
+        "JoinGamePacket"
+    } else {
+        "JoinGamePacketOffline"
+    };
+    let mut join_game = assets
+        .play
+        .packet(join_name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "join-game template is missing"))?
+        .to_vec();
+    if join_game.len() < 4 {
+        return invalid_data("join-game template is truncated");
+    }
+    join_game[..4].copy_from_slice(&(next_id as i32).to_be_bytes());
+    write_named_packet(connection, stream, "JoinGamePacket", &join_game)?;
+
+    for name in [
+        "ServerDifficultyPacket",
+        "SpawnPositionPacket",
+        "PlayerAbilitiesPacket",
+        "UpdateViewDistancePacket",
+        "PlayerPositionAndLookPacket",
+        "ChangeGameStatePacket",
+        "UpdateViewPositionPacket",
+        "ChunkBatchStartPacket",
+    ] {
+        let body = assets.play.packet(name).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "play bootstrap template is missing",
+            )
+        })?;
+        write_named_packet(connection, stream, name, body)?;
+    }
+
+    let chunk_template = assets
+        .play
+        .packet("ChunkDataPacket")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "chunk template is missing"))?;
+    if chunk_template.len() < 8 {
+        return invalid_data("chunk data template is truncated");
+    }
+    for chunk_x in -3_i32..=3 {
+        for chunk_z in -3_i32..=3 {
+            let mut chunk = chunk_template.to_vec();
+            chunk[..4].copy_from_slice(&chunk_x.to_be_bytes());
+            chunk[4..8].copy_from_slice(&chunk_z.to_be_bytes());
+            write_named_packet(connection, stream, "ChunkDataPacket", &chunk)?;
+        }
+    }
+
+    let batch_finished = assets
+        .play
+        .packet("ChunkBatchFinishedPacket")
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "chunk-batch template is missing",
+            )
+        })?;
+    write_named_packet(
+        connection,
+        stream,
+        "ChunkBatchFinishedPacket",
+        batch_finished,
+    )
 }
 
 fn register_session(
@@ -645,13 +866,15 @@ fn invalid_data<T>(message: &'static str) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::ConnectionState;
     use crate::protocol::{
         derive_session_keys, ClientLoginStartPacket, EncryptionRequestPacket, LoginSuccessPacket,
+        PacketDirection, PacketRegistry,
     };
     use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+    const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
     struct MockVerifier {
         calls: AtomicUsize,
@@ -683,6 +906,10 @@ mod tests {
             server_key_pair: key_pair,
             session_verifier: verifier,
             sessions: Arc::new(PlayerRegistry::new(4)),
+            bootstrap: Arc::new(
+                BootstrapAssets::load_embedded().expect("pinned bootstrap snapshot"),
+            ),
+            next_entity_id: Arc::new(AtomicU32::new(1)),
         }
     }
 
@@ -690,11 +917,11 @@ mod tests {
         let mut packet = PacketBuffer::new();
         packet.write_varint(packet_id);
         packet.write_bytes(body);
-        FrameIo::write(stream, packet.as_bytes(), DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)
+        FrameIo::write(stream, packet.as_bytes(), DEFAULT_MAX_PACKET_SIZE)
     }
 
     fn read_packet(stream: &mut TcpStream) -> io::Result<(i32, Vec<u8>)> {
-        let frame = FrameIo::read(stream, DEFAULT_MAX_PRE_AUTH_PACKET_SIZE)?;
+        let frame = FrameIo::read(stream, DEFAULT_MAX_PACKET_SIZE)?;
         let mut packet = PacketBuffer::from_bytes(frame);
         let packet_id = packet.read_varint().map_err(codec_io_error)?;
         let body = packet.as_bytes()[packet.read_index()..].to_vec();
@@ -768,13 +995,14 @@ mod tests {
     }
 
     #[test]
-    fn offline_login_sends_login_success_then_explicit_configuration_disconnect() {
+    fn offline_login_transfers_vanilla_registries_and_joins_flat_world() {
         let verifier = Arc::new(MockVerifier {
             calls: AtomicUsize::new(0),
             profile: AuthenticatedProfile::offline("LocalPlayer", [1; 16]).unwrap(),
         });
         let runtime = runtime(false, Arc::new(X25519KeyPair::generate()), verifier.clone());
         let sessions = Arc::clone(&runtime.sessions);
+        let bootstrap = Arc::clone(&runtime.bootstrap);
         let config = ServerConfig {
             online_mode: false,
             ..ServerConfig::default()
@@ -799,11 +1027,184 @@ mod tests {
         assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
 
         send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
+
+        let (brand_id, body) = read_packet(&mut client).expect("read brand plugin message");
+        assert_eq!(brand_id, 1);
+        let mut brand = PacketBuffer::from_bytes(body);
+        assert_eq!(brand.read_string(64).unwrap(), "minecraft:brand");
+        assert_eq!(
+            brand.read_byte_array(64).unwrap().as_slice(),
+            b"Minestom-RS"
+        );
+        assert_eq!(brand.remaining(), 0);
+
+        let (packs_id, body) = read_packet(&mut client).expect("read known packs request");
+        assert_eq!(packs_id, 15);
+        let packs = SelectKnownPacksPacket::decode(&body).unwrap();
+
+        let (features_id, body) = read_packet(&mut client).expect("read enabled features");
+        assert_eq!(features_id, 13);
+        let features = UpdateEnabledFeaturesPacket::decode(&body).unwrap();
+        assert_eq!(features.features, vec!["minecraft:vanilla"]);
+        assert_eq!(
+            packs.entries,
+            vec![KnownPackEntry {
+                namespace: "minecraft".to_owned(),
+                id: "core".to_owned(),
+                version: MINECRAFT_VERSION.to_owned(),
+            }]
+        );
+
+        let response = ClientSelectKnownPacksPacket {
+            entries: packs.entries,
+        }
+        .encode()
+        .expect("encode known packs response");
+        send_packet(&mut client, 7, &response).expect("send known packs response");
+
+        assert_eq!(bootstrap.registries.registries.len(), 32);
+        for expected in &bootstrap.registries.registries {
+            let (packet_id, body) = read_packet(&mut client).expect("read registry data");
+            assert_eq!(packet_id, 7);
+            let mut registry = PacketBuffer::from_bytes(body);
+            assert_eq!(registry.read_string(32_767).unwrap(), expected.registry_id);
+            let entries = registry.read_varint().unwrap();
+            assert_eq!(entries as usize, expected.entry_count);
+            assert!(registry.remaining() > 0 || entries == 0);
+        }
+
+        let (tags_id, tags_body) = read_packet(&mut client).expect("read tags packet");
+        assert_eq!(tags_id, 14);
+        assert_eq!(tags_body, bootstrap.registries.tags_body);
+
+        let (finish_id, finish_body) = read_packet(&mut client).expect("read finish configuration");
+        assert_eq!(finish_id, 3);
+        assert!(finish_body.is_empty());
+
+        send_packet(&mut client, 3, &[]).expect("send client finish configuration");
+
+        let registry = PacketRegistry::vanilla_26_4_1();
+        let expected_id = |name: &str| {
+            registry
+                .by_name(ConnectionState::Play, PacketDirection::Clientbound, name)
+                .expect("known play packet ID")
+        };
+        let initial_play_packets = [
+            "JoinGamePacket",
+            "ServerDifficultyPacket",
+            "SpawnPositionPacket",
+            "PlayerAbilitiesPacket",
+            "UpdateViewDistancePacket",
+            "PlayerPositionAndLookPacket",
+            "ChangeGameStatePacket",
+            "UpdateViewPositionPacket",
+            "ChunkBatchStartPacket",
+        ];
+        for name in initial_play_packets {
+            let (packet_id, body) = read_packet(&mut client).expect("read play bootstrap packet");
+            assert_eq!(packet_id, expected_id(name), "wrong packet ID for {name}");
+            if name == "JoinGamePacket" {
+                let mut join = PacketBuffer::from_bytes(body);
+                assert_eq!(join.read_i32().unwrap(), 1, "entity ID is assigned");
+            }
+        }
+
+        let chunk_id = expected_id("ChunkDataPacket");
+        let mut seen_chunks = std::collections::HashSet::new();
+        for _ in 0..49 {
+            let (packet_id, body) = read_packet(&mut client).expect("read flat-world chunk");
+            assert_eq!(packet_id, chunk_id);
+            assert!(
+                body.len() > 8_000,
+                "chunk packet contains section and lighting data"
+            );
+            let mut chunk = PacketBuffer::from_bytes(body);
+            let x = chunk.read_i32().unwrap();
+            let z = chunk.read_i32().unwrap();
+            assert!((-3..=3).contains(&x));
+            assert!((-3..=3).contains(&z));
+            assert!(seen_chunks.insert((x, z)), "duplicate chunk ({x}, {z})");
+        }
+        assert_eq!(seen_chunks.len(), 49);
+
+        let (batch_id, batch_body) = read_packet(&mut client).expect("read chunk batch completion");
+        assert_eq!(batch_id, expected_id("ChunkBatchFinishedPacket"));
+        let mut batch = PacketBuffer::from_bytes(batch_body);
+        assert_eq!(batch.read_varint().unwrap(), 49);
+        assert_eq!(batch.remaining(), 0);
+
+        drop(client);
+        worker.join().expect("server worker");
+        assert_eq!(sessions.len(), Ok(0));
+    }
+
+    #[test]
+    fn configuration_rejects_a_known_pack_the_server_did_not_request() {
+        let verifier = Arc::new(MockVerifier {
+            calls: AtomicUsize::new(0),
+            profile: AuthenticatedProfile::offline("PackPlayer", [3; 16]).unwrap(),
+        });
+        let runtime = runtime(false, Arc::new(X25519KeyPair::generate()), verifier);
+        let sessions = Arc::clone(&runtime.sessions);
+        let config = ServerConfig {
+            online_mode: false,
+            ..ServerConfig::default()
+        };
+        let (address, worker) = start_server(config, runtime);
+
+        let mut client = TcpStream::connect(address).expect("connect test client");
+        client
+            .set_read_timeout(Some(TEST_TIMEOUT))
+            .expect("set timeout");
+        send_handshake(&mut client, 2);
+        send_packet(&mut client, 0, &login_start("PackPlayer", [3; 16])).expect("send login start");
+
+        let (login_success_id, body) = read_packet(&mut client).expect("read login success");
+        assert_eq!(login_success_id, 2);
+        let success = LoginSuccessPacket::decode(&body).expect("decode login success");
+        assert_eq!(success.profile.name, "PackPlayer");
+
+        send_packet(&mut client, 3, &[]).expect("send login acknowledgement");
+        assert_eq!(read_packet(&mut client).unwrap().0, 1);
+
+        let (packs_id, packs_body) = read_packet(&mut client).expect("read requested known packs");
+        assert_eq!(packs_id, 15);
+        let packs = SelectKnownPacksPacket::decode(&packs_body).unwrap();
+        assert_eq!(
+            packs.entries,
+            vec![KnownPackEntry {
+                namespace: "minecraft".to_owned(),
+                id: "core".to_owned(),
+                version: MINECRAFT_VERSION.to_owned(),
+            }]
+        );
+
+        let (features_id, features_body) = read_packet(&mut client).expect("read enabled features");
+        assert_eq!(features_id, 13);
+        assert_eq!(
+            UpdateEnabledFeaturesPacket::decode(&features_body)
+                .unwrap()
+                .features,
+            vec!["minecraft:vanilla"]
+        );
+
+        let unrequested = ClientSelectKnownPacksPacket {
+            entries: vec![KnownPackEntry {
+                namespace: "minecraft".to_owned(),
+                id: "unrequested".to_owned(),
+                version: MINECRAFT_VERSION.to_owned(),
+            }],
+        }
+        .encode()
+        .expect("encode unrequested pack response");
+        send_packet(&mut client, 7, &unrequested).expect("send unrequested pack response");
+
         let (disconnect_id, body) = read_packet(&mut client).expect("read config disconnect");
         assert_eq!(disconnect_id, 2);
         let disconnect =
-            ConfigurationDisconnectPacket::decode(&body).expect("decode configuration component");
-        assert!(disconnect.text.contains("registry and world configuration"));
+            ConfigurationDisconnectPacket::decode(&body).expect("decode config disconnect");
+        assert!(disconnect.text.contains("server did not request"));
+
         worker.join().expect("server worker");
         assert_eq!(sessions.len(), Ok(0));
     }

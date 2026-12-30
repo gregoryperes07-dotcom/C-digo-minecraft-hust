@@ -8,6 +8,8 @@
 
 /// Authentication, Mojang session verification, and player-session management.
 pub mod auth;
+/// Validated, version-pinned registry and flat-world bootstrap payloads.
+pub mod bootstrap;
 /// Coordinate conversions and packed index formats from Minestom.
 pub mod coord_conversion;
 /// Coordinate and geometric primitives.
