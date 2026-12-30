@@ -8,6 +8,7 @@ pub mod connection;
 pub mod crypto;
 pub mod frame;
 pub mod registry;
+mod vanilla_registry;
 pub use compression::{CompressionConfig, CompressionError};
 pub use connection::{ConnectionMachine, Handshake, HandshakeIntent, StateError};
 pub use crypto::{Aes128Cfb8, CryptoError, X25519KeyPair};
