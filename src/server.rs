@@ -493,12 +493,30 @@ fn handle_connection(
                             "known-pack response arrived before the server request",
                         );
                     }
-                    let _known_packs = ClientSelectKnownPacksPacket::decode(&packet.body)
+                    let known_packs = ClientSelectKnownPacksPacket::decode(&packet.body)
                         .map_err(codec_io_error)?;
+                    let requested_pack = KnownPackEntry {
+                        namespace: "minecraft".to_owned(),
+                        id: "core".to_owned(),
+                        version: MINECRAFT_VERSION.to_owned(),
+                    };
+                    if known_packs
+                        .entries
+                        .iter()
+                        .any(|entry| entry != &requested_pack)
+                    {
+                        send_configuration_disconnect(
+                            &mut connection,
+                            stream,
+                            "The client returned a known pack that the server did not request.",
+                        )?;
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                        return Ok(());
+                    }
                     send_configuration_disconnect(
                         &mut connection,
                         stream,
-                        "The configuration negotiation succeeded, but the 26.4.1 vanilla registry snapshot is not bundled yet.",
+                        "The known-pack negotiation succeeded, but the 26.4.1 vanilla registry snapshot is not bundled yet.",
                     )?;
                     let _ = stream.shutdown(std::net::Shutdown::Write);
                     return Ok(());

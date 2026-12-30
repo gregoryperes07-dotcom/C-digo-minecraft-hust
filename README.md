@@ -6,8 +6,9 @@ as the first parity baseline.
 
 > **Current state: early development.** This is not a complete Minecraft server
 > and is not Mojang's Minecraft source code. The executable supports status/ping
-> and the 26.4.1 login/authentication handshake. It currently disconnects during
-> configuration because registry data, instances, and gameplay are not implemented.
+> the 26.4.1 login/authentication handshake, and the first configuration
+> negotiation. It still disconnects after known-pack negotiation because the
+> vanilla registry snapshot, instances, and gameplay are not implemented.
 
 ## Version baseline
 
@@ -51,7 +52,7 @@ Use `--offline` only on a private/trusted network; offline names/UUIDs are not
 proof of account ownership. `--online` explicitly restores online mode.
 
 The server completes login, negotiates known packs and enabled features, then
- disconnects with an explicit message because the complete 26.4.1 vanilla
+disconnects with an explicit message because the complete 26.4.1 vanilla
 registry snapshot, tags, spawning instance, and play-state systems are still
 missing. Registry and tag packet codecs are implemented, but no synthetic
 catalog is sent. It is not yet a playable server.

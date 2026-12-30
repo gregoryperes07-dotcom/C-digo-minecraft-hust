@@ -14,6 +14,7 @@ const MAX_FEATURES: usize = 1_024;
 const MAX_REGISTRIES: usize = 1_024;
 const MAX_REGISTRY_ENTRIES: usize = 65_536;
 const MAX_NBT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CONFIGURATION_PACKET_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TAGS_PER_REGISTRY: usize = 16_384;
 const MAX_TAG_ENTRIES: usize = 65_536;
 
@@ -73,12 +74,16 @@ impl KnownPacksPacket {
         buffer.write_varint(self.entries.len() as i32);
         for entry in &self.entries {
             entry.encode_into(&mut buffer)?;
+            ensure_packet_size(&buffer)?;
         }
         Ok(buffer.as_bytes().to_vec())
     }
 
     /// Decodes the list and rejects trailing bytes and duplicate entries.
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.len() > MAX_CONFIGURATION_PACKET_BYTES {
+            return Err(PacketCodecError::InvalidField);
+        }
         let mut buffer = PacketBuffer::from_bytes(bytes.to_vec());
         let count = read_count(&mut buffer, MAX_KNOWN_PACKS)?;
         let mut entries = Vec::with_capacity(count);
@@ -110,12 +115,16 @@ impl UpdateEnabledFeaturesPacket {
         buffer.write_varint(self.features.len() as i32);
         for feature in &self.features {
             buffer.try_write_string(feature)?;
+            ensure_packet_size(&buffer)?;
         }
         Ok(buffer.as_bytes().to_vec())
     }
 
     /// Decodes the list and rejects duplicates and trailing bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, PacketCodecError> {
+        if bytes.len() > MAX_CONFIGURATION_PACKET_BYTES {
+            return Err(PacketCodecError::InvalidField);
+        }
         let mut buffer = PacketBuffer::from_bytes(bytes.to_vec());
         let count = read_count(&mut buffer, MAX_FEATURES)?;
         let mut features = Vec::with_capacity(count);
@@ -175,6 +184,7 @@ impl RegistryDataPacket {
                     buffer.write_bytes(data);
                 }
             }
+            ensure_packet_size(&buffer)?;
         }
         Ok(buffer.as_bytes().to_vec())
     }
@@ -238,6 +248,7 @@ impl TagsPacket {
                 buffer.write_varint(tag.entries.len() as i32);
                 for entry in &tag.entries {
                     buffer.write_varint(*entry);
+                    ensure_packet_size(&buffer)?;
                 }
             }
         }
@@ -286,6 +297,14 @@ fn read_count(buffer: &mut PacketBuffer, maximum: usize) -> Result<usize, Packet
         return Err(PacketCodecError::InvalidField);
     }
     Ok(count as usize)
+}
+
+fn ensure_packet_size(buffer: &PacketBuffer) -> Result<(), PacketCodecError> {
+    if buffer.as_bytes().len() > MAX_CONFIGURATION_PACKET_BYTES {
+        Err(PacketCodecError::InvalidField)
+    } else {
+        Ok(())
+    }
 }
 
 fn finish<T>(buffer: &PacketBuffer, value: T) -> Result<T, PacketCodecError> {
@@ -365,7 +384,7 @@ mod tests {
             entries: vec![
                 RegistryDataEntry {
                     id: "minecraft:overworld".to_owned(),
-                    data: Some(vec![10, 0, 0]),
+                    data: Some(vec![10, 0, 0, 0]),
                 },
                 RegistryDataEntry {
                     id: "example:missing".to_owned(),
@@ -374,7 +393,7 @@ mod tests {
             ],
         };
         let bytes = packet.encode().unwrap();
-        assert!(bytes.windows(4).any(|window| window == [10, 0, 0, 0]));
+        assert!(bytes.windows(5).any(|window| window == [1, 10, 0, 0, 0]));
         assert_eq!(bytes.last(), Some(&0));
     }
 
