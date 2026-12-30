@@ -2,9 +2,9 @@
 //!
 //! The login path implements the 26.4.1 handshake, optional X25519/Mojang online
 //! authentication, offline profiles when explicitly enabled, and the negotiated
-//! encryption-option activation. Configuration starts with the upstream
-//! brand, feature, and known-pack exchange. Registry/world bootstrap is not
-//! faked until the versioned vanilla snapshot and playable instance are available.
+//! encryption-option activation. Configuration sends the upstream brand,
+//! known-pack and feature negotiation, the pinned vanilla registries/tags,
+//! and a minimal flat-world chunk bootstrap. Gameplay handlers remain separate.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -596,13 +596,6 @@ fn send_configuration_start(
         .map_err(codec_io_error)?;
     write_named_packet(connection, stream, "PluginMessagePacket", brand.as_bytes())?;
 
-    let features = UpdateEnabledFeaturesPacket {
-        features: vec!["minecraft:vanilla".to_owned()],
-    }
-    .encode()
-    .map_err(codec_io_error)?;
-    write_named_packet(connection, stream, "UpdateEnabledFeaturesPacket", &features)?;
-
     let known_packs = SelectKnownPacksPacket {
         entries: vec![KnownPackEntry {
             namespace: "minecraft".to_owned(),
@@ -612,9 +605,15 @@ fn send_configuration_start(
     }
     .encode()
     .map_err(codec_io_error)?;
-    write_named_packet(connection, stream, "SelectKnownPacksPacket", &known_packs)
-}
+    write_named_packet(connection, stream, "SelectKnownPacksPacket", &known_packs)?;
 
+    let features = UpdateEnabledFeaturesPacket {
+        features: vec!["minecraft:vanilla".to_owned()],
+    }
+    .encode()
+    .map_err(codec_io_error)?;
+    write_named_packet(connection, stream, "UpdateEnabledFeaturesPacket", &features)?;
+}
 fn send_configuration_payloads(
     connection: &mut ProtocolConnection,
     stream: &mut TcpStream,
@@ -635,7 +634,7 @@ fn send_play_bootstrap(
     next_entity_id: &AtomicU32,
 ) -> io::Result<()> {
     let next_id = next_entity_id
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             (current > 0 && current < i32::MAX as u32).then_some(current + 1)
         })
         .map_err(|_| io::Error::other("entity ID space is exhausted"))?;
@@ -1025,14 +1024,14 @@ mod tests {
         );
         assert_eq!(brand.remaining(), 0);
 
+        let (packs_id, body) = read_packet(&mut client).expect("read known packs request");
+        assert_eq!(packs_id, 15);
+        let packs = SelectKnownPacksPacket::decode(&body).unwrap();
+
         let (features_id, body) = read_packet(&mut client).expect("read enabled features");
         assert_eq!(features_id, 13);
         let features = UpdateEnabledFeaturesPacket::decode(&body).unwrap();
         assert_eq!(features.features, vec!["minecraft:vanilla"]);
-
-        let (packs_id, body) = read_packet(&mut client).expect("read known packs request");
-        assert_eq!(packs_id, 15);
-        let packs = SelectKnownPacksPacket::decode(&body).unwrap();
         assert_eq!(
             packs.entries,
             vec![KnownPackEntry {
