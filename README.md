@@ -24,7 +24,7 @@ as the first parity baseline.
 - Bounded TCP framing for fragmented/coalesced reads, strict frame validation, and stream helpers.
 - Minecraft zlib compression envelope with threshold enforcement and decompression-size limits.
 - Complete 264-entry state/direction-aware packet ID registry from Minestom 26.4.1 and packet-driven handshake/login/configuration/play state machine.
-- X25519 key agreement and streaming AES-128-CFB8 primitives, including known-vector tests.
+- Complete 264-entry vanilla packet ID table, typed core login/status codecs, and the 26.4 X25519/HKDF/HMAC/AES-128-CFB8 session-key derivation primitives.
 - TCP accept loop with connection caps, socket timeouts, status response, ping/pong, and explicit login rejection.
 - CI workflow for formatting, unit/integration tests, and Clippy.
 
