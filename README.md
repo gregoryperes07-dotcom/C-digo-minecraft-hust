@@ -25,6 +25,8 @@ as the first parity baseline.
 - Minecraft zlib compression envelope with threshold enforcement and decompression-size limits.
 - Complete 264-entry state/direction-aware packet ID registry from Minestom 26.4.1 and packet-driven handshake/login/configuration/play state machine.
 - Complete 264-entry vanilla packet ID table, typed core login/status codecs, and the 26.4 X25519/HKDF/HMAC/AES-128-CFB8 session-key derivation primitives.
+- Authentication foundation: bounded Mojang `hasJoined` client, signature-before-session verification, strict profile/UUID/property validation, and offline profile construction.
+- Thread-safe player-session registry with case-insensitive name and UUID uniqueness, atomic admission, and a hard maximum player count.
 - TCP accept loop with connection caps, socket timeouts, status response, ping/pong, and explicit login rejection.
 - CI workflow for formatting, unit/integration tests, and Clippy.
 
@@ -42,10 +44,13 @@ cargo run --release -- 0.0.0.0:25565
 The default listen address is `0.0.0.0:25565`. A different `IP:PORT` can be
 provided as the first argument.
 
+The authentication API is currently a tested foundation and is not yet wired
+into the TCP login listener. The executable still rejects login attempts.
+
 ## Porting plan
 
 1. Finish coordinate/geometry parity and foundational binary codecs.
-2. Complete network packet tables, online authentication and the 26.4 encryption-option activation flow; foundational framing, compression, crypto primitives, and state transitions are now present.
+2. Complete network packet tables, framing, compression, cryptographic primitives, and the protocol state machine. The 26.4 session-verification and player-registry foundation is now being ported; live login-handler integration and encryption-option activation remain incomplete.
 3. Port registries, data codecs, NBT, block/item data, and generated data tables.
 4. Port instances, chunks, palettes, lighting, collision, and world generation.
 5. Port entities, metadata, movement, attributes, damage, and AI.
