@@ -184,7 +184,7 @@ pub fn parse_registry_snapshot(bytes: &[u8]) -> io::Result<RegistrySnapshot> {
     let mut has_plains = false;
 
     for expected_id in EXPECTED_REGISTRIES {
-        let registry_id = cursor.read_string(MAX_STRING_BYTES)?;
+        let registry_id = cursor.read_outer_string(MAX_STRING_BYTES)?;
         if registry_id != expected_id || !seen_registries.insert(registry_id.clone()) {
             return invalid("registry identifier/order does not match the pinned upstream version");
         }
@@ -256,7 +256,7 @@ pub fn parse_play_bootstrap(bytes: &[u8]) -> io::Result<PlayBootstrap> {
 
     let mut packets = BTreeMap::new();
     for _ in 0..packet_count {
-        let name = cursor.read_string(MAX_STRING_BYTES)?;
+        let name = cursor.read_outer_string(MAX_STRING_BYTES)?;
         if !REQUIRED_PLAY_TEMPLATES.contains(&name.as_str()) || packets.contains_key(&name) {
             return invalid("unknown or duplicate play packet template");
         }
@@ -535,6 +535,14 @@ impl<'a> Cursor<'a> {
         Ok(value.to_owned())
     }
 
+    fn read_outer_string(&mut self, maximum: usize) -> io::Result<String> {
+        let len = bounded_count(self.read_u32()? as i64, maximum)?;
+        let bytes = self.take(len)?;
+        let value = std::str::from_utf8(bytes)
+            .map_err(|_| invalid_error("snapshot container string is not valid UTF-8"))?;
+        Ok(value.to_owned())
+    }
+
     fn read_bytes(&mut self, maximum: usize) -> io::Result<Vec<u8>> {
         let len = bounded_count(self.read_u32()? as i64, maximum)?;
         Ok(self.take(len)?.to_vec())
@@ -583,6 +591,17 @@ mod tests {
         truncated.extend_from_slice(&(PROTOCOL_VERSION as u32).to_be_bytes());
         truncated.extend_from_slice(&32u32.to_be_bytes());
         assert!(parse_registry_snapshot(&truncated).is_err());
+    }
+
+    #[test]
+    fn container_strings_use_u32_lengths_while_packet_strings_use_varints() {
+        let mut outer = Cursor::new(&[0, 0, 0, 3, b'a', b'b', b'c']);
+        assert_eq!(outer.read_outer_string(8).unwrap(), "abc");
+        outer.finish().unwrap();
+
+        let mut packet = Cursor::new(&[3, b'a', b'b', b'c']);
+        assert_eq!(packet.read_string(8).unwrap(), "abc");
+        packet.finish().unwrap();
     }
 
     #[test]
