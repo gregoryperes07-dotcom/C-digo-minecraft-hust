@@ -54,6 +54,16 @@ impl PacketRegistry {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Creates the complete packet ID registry from Minestom 2026.12.17a / Minecraft 26.4.1.
+    ///
+    /// IDs are copied from PacketVanilla.java and assigned by PacketRegistryImpl
+    /// in declaration order, exactly as the upstream implementation does.
+    pub fn vanilla_26_4_1() -> Self {
+        let mut registry = Self::new();
+        super::vanilla_registry::register_vanilla_26_4_1(&mut registry);
+        registry
+    }
     /// Packet identifiers verified for the first status/login milestone.
     pub fn status_protocol() -> Self {
         let mut r = Self::new();
