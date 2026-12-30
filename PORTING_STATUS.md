@@ -11,7 +11,7 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Area | Status | Notes |
 |---|---|---|
 | Coordinates | Partial | Position primitives, block/chunk/region addressing, packing, section alignment, and coordinate hashes. Full `Point`, `Vec`, `Area`, and `BlockVec` APIs remain incomplete. |
-| Packet buffer | Partial | Primitive codecs, strict VarInt/VarLong overflow checks, strings, and bounds checking. NBT, components, and the complete typed `NetworkBuffer` API remain unported. |
+| Packet buffer | Partial | Primitive codecs, UUIDs, length-prefixed byte arrays, strict VarInt/VarLong overflow checks, strings, and bounds checking. NBT, components, and the complete typed `NetworkBuffer` API remain unported. |
 | TCP framing | Implemented foundation | Bounded length-prefixed frames, incremental fragmented/coalesced TCP decoder, strict frame-length validation, and synchronous stream helpers. |
 | Compression | Implemented foundation | Minecraft zlib envelope, compression threshold rules, maximum uncompressed size, exact decompressed-length and trailing-data validation. |
 | Packet registry | Implemented table | All 264 clientbound/serverbound packet IDs from the pinned Minestom 26.4.1 PacketVanilla registries are ported in exact declaration order across handshake, status, login, configuration, and play. Payload codecs/handlers remain separate work. |
