@@ -4,11 +4,9 @@ A clean, incremental Rust reimplementation of the public **Minestom** Minecraft
 server framework, using the supplied `Minestom-2026.12.17a-26.4.1` source archive
 as the first parity baseline.
 
-> **Current state: early development.** This is not a complete Minecraft server,
-> does not implement player login or gameplay yet, and is not Mojang's Minecraft
-> source code. The current executable accepts the Minecraft handshake and serves
-> the multiplayer-list status/ping exchange. Login attempts receive a clear
-> disconnect response instead of being treated as successful.
+> **Current state: early development.** This is not a complete Minecraft server
+> and is not Mojang's Minecraft source code. The executable currently serves
+> multiplayer-list status/ping; player login and gameplay are not implemented.
 
 ## Version baseline
 
@@ -22,9 +20,12 @@ as the first parity baseline.
 
 - Coordinate primitives, negative-coordinate chunk/region addressing, and view-angle normalization.
 - Minestom-compatible packed chunk/region/section indices and coordinate hashing.
-- Checked packet buffer primitives: VarInt/VarLong, big-endian numbers, UTF-8 strings, and bounds checks.
-- TCP accept loop with connection caps and socket timeouts.
-- Handshake parsing, status response, ping/pong, and explicit login rejection.
+- Checked packet buffer primitives: VarInt/VarLong with overflow rejection, big-endian numbers, UTF-8 strings, and bounds checks.
+- Bounded TCP framing for fragmented/coalesced reads, strict frame validation, and stream helpers.
+- Minecraft zlib compression envelope with threshold enforcement and decompression-size limits.
+- State/direction-aware packet registry and validated handshake/login/configuration/play state machine.
+- X25519 key agreement and streaming AES-128-CFB8 primitives, including known-vector tests.
+- TCP accept loop with connection caps, socket timeouts, status response, ping/pong, and explicit login rejection.
 - CI workflow for formatting, unit/integration tests, and Clippy.
 
 ## Run
@@ -44,8 +45,7 @@ provided as the first argument.
 ## Porting plan
 
 1. Finish coordinate/geometry parity and foundational binary codecs.
-2. Port network transport, packet registries, compression, encryption, and the
-   handshake/login/configuration/play state machines.
+2. Complete network packet tables, online authentication and the 26.4 encryption-option activation flow; foundational framing, compression, crypto primitives, and state transitions are now present.
 3. Port registries, data codecs, NBT, block/item data, and generated data tables.
 4. Port instances, chunks, palettes, lighting, collision, and world generation.
 5. Port entities, metadata, movement, attributes, damage, and AI.
