@@ -130,6 +130,14 @@ pub struct BootstrapAssets {
 }
 
 impl BootstrapAssets {
+    /// Loads the checked-in, version-pinned snapshot generated from upstream Minestom.
+    pub fn load_embedded() -> io::Result<Self> {
+        Self::parse(
+            include_bytes!("data/registry-snapshot-26.4.1.bin"),
+            include_bytes!("data/flat-world-bootstrap-26.4.1.bin"),
+        )
+    }
+
     /// Parses and validates the two exporter files.
     pub fn parse(registry_bytes: &[u8], play_bytes: &[u8]) -> io::Result<Self> {
         Ok(Self {
@@ -557,11 +565,11 @@ mod tests {
 
     #[test]
     fn parses_network_nbt_and_rejects_malformed_compounds() {
-        let mut valid = Cursor::new(&[10, 0, 0]);
+        let mut valid = Cursor::new(&[10, 0]);
         parse_nbt_root(&mut valid, &mut NbtBudget { nodes: 0 }).unwrap();
         valid.finish().unwrap();
 
-        let mut malformed = Cursor::new(&[10, 0, 0, 0, 11]);
+        let mut malformed = Cursor::new(&[10, 1]);
         assert!(parse_nbt_root(&mut malformed, &mut NbtBudget { nodes: 0 }).is_err());
     }
 
