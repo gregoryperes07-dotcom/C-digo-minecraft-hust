@@ -11,8 +11,13 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Area | Status | Notes |
 |---|---|---|
 | Coordinates | Partial | Position primitives, block/chunk/region addressing, packing, section alignment, and coordinate hashes. Full `Point`, `Vec`, `Area`, and `BlockVec` APIs remain incomplete. |
-| Packet buffer | Partial | VarInt/VarLong, primitive big-endian values, strings, bounds checking. NBT, components, and the full `NetworkBuffer` type system remain unported. |
-| TCP and handshake | Initial | TCP accept loop, handshake parsing, status response, ping/pong, configured frame cap and timeouts. Compression, encryption, full packet registries, and all login/play packet flows remain unported. |
+| Packet buffer | Partial | Primitive codecs, UUIDs, length-prefixed byte arrays, strict VarInt/VarLong overflow checks, strings, and bounds checking. NBT, components, and the complete typed `NetworkBuffer` API remain unported. |
+| TCP framing | Implemented foundation | Bounded length-prefixed frames, incremental fragmented/coalesced TCP decoder, strict frame-length validation, and synchronous stream helpers. |
+| Compression | Implemented foundation | Minecraft zlib envelope, compression threshold rules, maximum uncompressed size, exact decompressed-length and trailing-data validation. |
+| Packet registry | Implemented table | All 264 clientbound/serverbound packet IDs from the pinned Minestom 26.4.1 PacketVanilla registries are ported in exact declaration order across handshake, status, login, configuration, and play. Payload codecs/handlers remain separate work. |
+| Connection state | Foundation | Handshake parsing, status/login/transfer intent, connection properties, and validated Login → Configuration → Play transitions. Full login handlers and packet dispatch remain unported. |
+| Cryptography | Primitive layer | X25519 key agreement and AES-128-CFB8 stream primitive with tests. Mojang session authentication, the 26.4 encryption request/response packet codecs, and activation timing are not integrated yet. |
+| TCP server | Integrated foundation | The live TCP listener now uses the same ProtocolConnection pipeline as tests: independent inbound/outbound states, incremental frame decoding, status/ping, and an explicit login disconnect. No authenticated player session or playable world yet. |
 | World / instance | Bootstrap only | Block-to-chunk/section/region addressing only. No chunks, block palettes, lighting, generators, instances, or Anvil persistence. |
 | Entity, event, command | Not started | Full APIs and behavior remain. |
 | Item, inventory, recipe, loot | Not started | Full gameplay behavior remains. |
@@ -20,12 +25,13 @@ It is a Java server framework, not Mojang's Minecraft game source.
 | Threading, timer, snapshot | Not started | Scheduler, tick loop, concurrency model, and snapshots remain. |
 | Tests and benchmarks | Partial | Rust unit/integration tests and GitHub Actions CI are present; upstream parity and Minecraft-client compatibility suites remain. |
 
-## Verification limitations
+## Verification
 
-The development container does not have `rustc` or `cargo`, so the Rust code has
-not been compiled locally. GitHub Actions is configured to run `cargo fmt`,
-`cargo test`, and `cargo clippy` on pushes. The first successful Actions run is
-still required before claiming a green CI build.
+The development container does not have `rustc` or `cargo`, so validation is
+performed by GitHub Actions. The CI workflow generates and commits
+`Cargo.lock`, runs rustfmt, executes debug and optimized release test suites,
+and runs Clippy with warnings denied. A module milestone is accepted only after
+the final pull-request head has a green run.
 
 ## Known intentional limitation
 

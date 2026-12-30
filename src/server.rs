@@ -12,7 +12,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crate::network::{PacketBuffer, ProtocolError};
+#[cfg(test)]
+use crate::network::PacketBuffer;
+#[cfg(test)]
+use crate::protocol::FrameIo;
+use crate::protocol::{
+    Handshake, HandshakeIntent, LoginDisconnectPacket, PingPacket, ProtocolConnection,
+    ProtocolRole, StatusResponsePacket, TransportError,
+};
 use crate::{MINECRAFT_VERSION, PROTOCOL_VERSION};
 
 /// Default maximum frame size before authentication, matching Minestom's 8192-byte default.
@@ -143,67 +150,73 @@ fn handle_connection(stream: &mut TcpStream, config: &ServerConfig) -> io::Resul
     stream.set_read_timeout(Some(config.socket_timeout))?;
     stream.set_write_timeout(Some(config.socket_timeout))?;
 
-    let handshake_bytes = read_frame(stream, config.max_packet_size)?;
-    let mut handshake = PacketBuffer::from_bytes(handshake_bytes);
-    let handshake_id = read_packet_id(&mut handshake)?;
-    if handshake_id != 0 {
-        return invalid_data("first client packet must be handshake packet 0x00");
-    }
+    let mut connection = ProtocolConnection::vanilla(ProtocolRole::Server, config.max_packet_size);
+    let mut incoming = [0_u8; 4096];
+    loop {
+        let count = stream.read(&mut incoming)?;
+        if count == 0 {
+            return Ok(());
+        }
+        connection
+            .feed(&incoming[..count])
+            .map_err(transport_io_error)?;
 
-    let _client_protocol = handshake.read_varint().map_err(protocol_io_error)?;
-    let _server_address = handshake.read_string(32_767).map_err(protocol_io_error)?;
-    let _server_port = handshake.read_u16().map_err(protocol_io_error)?;
-    let intent = handshake.read_varint().map_err(protocol_io_error)?;
-    if handshake.remaining() != 0 {
-        return invalid_data("unexpected trailing bytes in handshake packet");
-    }
-
-    match intent {
-        1 => handle_status(stream, config),
-        2 | 3 => send_login_disconnect(stream, config.max_packet_size),
-        _ => invalid_data("unknown handshake intent"),
+        while let Some(packet) = connection.next_packet().map_err(transport_io_error)? {
+            match packet.descriptor.name.as_str() {
+                "ClientHandshakePacket" => {
+                    let handshake = Handshake::decode(&packet.body)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                    if handshake.intent != HandshakeIntent::Status {
+                        let body = LoginDisconnectPacket {
+                            json_component:
+                                r#"{"text":"Minestom-RS: login/gameplay is not implemented yet."}"#
+                                    .to_owned(),
+                        }
+                        .encode()
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        let frame = connection
+                            .encode_packet("LoginDisconnectPacket", &body)
+                            .map_err(transport_io_error)?;
+                        stream.write_all(&frame)?;
+                        stream.flush()?;
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                        return Ok(());
+                    }
+                }
+                "StatusRequestPacket" => {
+                    if !packet.body.is_empty() {
+                        return invalid_data("status request packet must be empty");
+                    }
+                    let body = StatusResponsePacket {
+                        json_response: status_json(&config.motd, config.max_players),
+                    }
+                    .encode()
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                    let frame = connection
+                        .encode_packet("ResponsePacket", &body)
+                        .map_err(transport_io_error)?;
+                    stream.write_all(&frame)?;
+                    stream.flush()?;
+                }
+                "ClientPingRequestPacket" => {
+                    let ping = PingPacket::decode(&packet.body)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                    let frame = connection
+                        .encode_packet("PingResponsePacket", &ping.encode())
+                        .map_err(transport_io_error)?;
+                    stream.write_all(&frame)?;
+                    stream.flush()?;
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    return Ok(());
+                }
+                _ => return invalid_data("packet is not handled by the current server milestone"),
+            }
+        }
     }
 }
 
-fn handle_status(stream: &mut TcpStream, config: &ServerConfig) -> io::Result<()> {
-    let request_bytes = read_frame(stream, config.max_packet_size)?;
-    let mut request = PacketBuffer::from_bytes(request_bytes);
-    let packet_id = read_packet_id(&mut request)?;
-    if packet_id != 0 || request.remaining() != 0 {
-        return invalid_data("expected an empty status request packet 0x00");
-    }
-
-    let json = status_json(&config.motd, config.max_players);
-    let mut response = PacketBuffer::new();
-    response.write_varint(0); // Server STATUS response packet ID in PacketVanilla.
-    response.write_string(&json);
-    write_frame(stream, response.as_bytes(), config.max_packet_size)?;
-
-    let ping_bytes = read_frame(stream, config.max_packet_size)?;
-    let mut ping = PacketBuffer::from_bytes(ping_bytes);
-    let packet_id = read_packet_id(&mut ping)?;
-    if packet_id != 1 {
-        return invalid_data("expected a ping request packet 0x01 after status response");
-    }
-    let payload = ping.read_i64().map_err(protocol_io_error)?;
-    if ping.remaining() != 0 {
-        return invalid_data("unexpected trailing bytes in ping request packet");
-    }
-
-    let mut pong = PacketBuffer::new();
-    pong.write_varint(1); // Server STATUS ping response packet ID in PacketVanilla.
-    pong.write_i64(payload);
-    write_frame(stream, pong.as_bytes(), config.max_packet_size)?;
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    Ok(())
-}
-
-fn send_login_disconnect(stream: &mut TcpStream, maximum: usize) -> io::Result<()> {
-    let component = "{\"text\":\"Minestom-RS: login/gameplay is not implemented yet.\"}";
-    let mut packet = PacketBuffer::new();
-    packet.write_varint(0); // LoginDisconnectPacket is LOGIN packet ID 0 in PacketVanilla.
-    packet.write_string(component);
-    write_frame(stream, packet.as_bytes(), maximum)
+fn transport_io_error(error: TransportError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
 fn status_json(motd: &str, max_players: u32) -> String {
@@ -237,46 +250,14 @@ fn json_escape(value: &str) -> String {
     escaped
 }
 
-fn read_packet_id(packet: &mut PacketBuffer) -> io::Result<i32> {
-    packet.read_varint().map_err(protocol_io_error)
-}
-
+#[cfg(test)]
 fn read_frame(stream: &mut TcpStream, maximum: usize) -> io::Result<Vec<u8>> {
-    let length = read_stream_varint(stream)?;
-    if length < 0 || length as usize > maximum {
-        return invalid_data("packet frame length is negative or exceeds configured maximum");
-    }
-    let mut packet = vec![0; length as usize];
-    stream.read_exact(&mut packet)?;
-    Ok(packet)
+    FrameIo::read(stream, maximum)
 }
 
+#[cfg(test)]
 fn write_frame(stream: &mut TcpStream, packet: &[u8], maximum: usize) -> io::Result<()> {
-    if packet.len() > maximum || packet.len() > i32::MAX as usize {
-        return invalid_data("outgoing packet exceeds configured maximum");
-    }
-    let mut frame = PacketBuffer::new();
-    frame.write_varint(packet.len() as i32);
-    frame.write_bytes(packet);
-    stream.write_all(frame.as_bytes())?;
-    stream.flush()
-}
-
-fn read_stream_varint(stream: &mut TcpStream) -> io::Result<i32> {
-    let mut result = 0_u32;
-    for shift in (0..=28).step_by(7) {
-        let mut byte = [0_u8; 1];
-        stream.read_exact(&mut byte)?;
-        result |= ((byte[0] & 0x7f) as u32) << shift;
-        if (byte[0] & 0x80) == 0 {
-            return Ok(result as i32);
-        }
-    }
-    invalid_data("VarInt frame length uses more than five bytes")
-}
-
-fn protocol_io_error(error: ProtocolError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error)
+    FrameIo::write(stream, packet, maximum)
 }
 
 fn invalid_data<T>(message: &'static str) -> io::Result<T> {
@@ -292,13 +273,10 @@ mod tests {
     }
 
     fn read_test_frame(stream: &mut TcpStream) -> io::Result<PacketBuffer> {
-        let length = read_stream_varint(stream)?;
-        if length < 0 || length as usize > DEFAULT_MAX_PRE_AUTH_PACKET_SIZE {
-            return invalid_data("bad test frame");
-        }
-        let mut bytes = vec![0; length as usize];
-        stream.read_exact(&mut bytes)?;
-        Ok(PacketBuffer::from_bytes(bytes))
+        Ok(PacketBuffer::from_bytes(FrameIo::read(
+            stream,
+            DEFAULT_MAX_PRE_AUTH_PACKET_SIZE,
+        )?))
     }
 
     #[test]
