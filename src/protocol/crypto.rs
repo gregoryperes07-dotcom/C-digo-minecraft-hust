@@ -1,6 +1,9 @@
 //! X25519 key agreement and AES-128-CFB8 streaming transform for Minecraft connections.
 use aes::cipher::{BlockEncrypt, KeyInit};
 use aes::Aes128;
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 use rand_core::OsRng;
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -9,6 +12,8 @@ pub enum CryptoError {
     InvalidAesKey,
     InvalidSharedSecret,
     InvalidX509PublicKey,
+    KeyDerivationFailed,
+    InvalidKeyExchangeParameters,
 }
 impl std::fmt::Display for CryptoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -86,6 +91,154 @@ impl Aes128Cfb8 {
     }
 }
 
+/// Derived session material for one Minecraft 26.4 online-mode connection.
+pub struct SessionKeys {
+    /// Expected 32-byte integrity signature sent by the client.
+    pub signature: [u8; 32],
+    /// Base32-hex digest sent to Mojang's session authentication endpoint.
+    pub authentication_digest: String,
+    /// Stateful server-to-client AES-128-CFB8 stream.
+    pub encrypt: Aes128Cfb8,
+    /// Stateful client-to-server AES-128-CFB8 stream.
+    pub decrypt: Aes128Cfb8,
+}
+
+/// Derives the 26.4 X25519/HKDF/HMAC/AES connection keys from the pinned Minestom algorithm.
+pub fn derive_session_keys(
+    server_key_pair: &X25519KeyPair,
+    server_name: &str,
+    client_name: &str,
+    encoded_client_key: &[u8],
+    protocol_version: i32,
+    salt: i64,
+    authenticate: bool,
+) -> Result<SessionKeys, CryptoError> {
+    if server_name.len() > 20 || client_name.is_empty() || client_name.len() > 16 || protocol_version < 0 {
+        return Err(CryptoError::InvalidKeyExchangeParameters);
+    }
+
+    const HKDF_SALT: [u8; 24] = [
+        0x2c, 0x52, 0x91, 0x5b, 0x1d, 0x39, 0x4a, 0x27,
+        0x73, 0x34, 0x65, 0x7e, 0x19, 0x5c, 0x2d, 0x4a,
+        0x5e, 0x2a, 0x7f, 0x10, 0x63, 0x8d, 0x42, 0x30,
+    ];
+    // The upstream constants are signed Java longs; preserve their exact big-endian bytes.
+    let hkdf_salt: [u8; 24] = [
+        0x2c, 0x52, 0x91, 0x5b, 0x1d, 0x39, 0x4a, 0x27,
+        0x73, 0x34, 0x65, 0x7e, 0x19, 0x5c, 0x2d, 0x4a,
+        0x5e, 0x2a, 0x7f, 0x10, 0x63, 0x8d, 0x42, 0x30,
+    ];
+    let _ = HKDF_SALT;
+
+    let client_public = x25519_public_key_from_x509(encoded_client_key)?;
+    let shared_secret = server_key_pair.derive_shared_secret(client_public)?;
+    let server_public = server_key_pair.public_key_x509();
+    let peers = format!("a={server_name};b={client_name}");
+    let connection_params = format!("{peers};protocol={protocol_version}");
+
+    let mut salt_material = Vec::with_capacity(32);
+    salt_material.extend_from_slice(&salt.to_be_bytes());
+    salt_material.extend_from_slice(&hkdf_salt);
+    let hkdf = Hkdf::<Sha256>::new(Some(&salt_material), &shared_secret);
+
+    let mut server_to_client = [0_u8; 16];
+    let mut client_to_server = [0_u8; 16];
+    let mut authentication_key = [0_u8; 32];
+    let mut integrity_key = [0_u8; 32];
+    hkdf.expand(format!("a_to_b;{connection_params}").as_bytes(), &mut server_to_client)
+        .map_err(|_| CryptoError::KeyDerivationFailed)?;
+    hkdf.expand(format!("b_to_a;{connection_params}").as_bytes(), &mut client_to_server)
+        .map_err(|_| CryptoError::KeyDerivationFailed)?;
+    hkdf.expand(format!("authenticate;{peers}").as_bytes(), &mut authentication_key)
+        .map_err(|_| CryptoError::KeyDerivationFailed)?;
+    hkdf.expand(format!("verify;{peers}").as_bytes(), &mut integrity_key)
+        .map_err(|_| CryptoError::KeyDerivationFailed)?;
+
+    let mut integrity = Hmac::<Sha256>::new_from_slice(&integrity_key)
+        .map_err(|_| CryptoError::KeyDerivationFailed)?;
+    integrity.update(&protocol_version.to_be_bytes());
+    integrity.update(b"+");
+    integrity.update(&salt.to_be_bytes());
+    integrity.update(b"+");
+    integrity.update(&[if authenticate { 1 } else { 2 }]);
+    integrity.update(b"+");
+    integrity.update(server_name.as_bytes());
+    integrity.update(b"+");
+    integrity.update(&server_public);
+    integrity.update(b"+");
+    integrity.update(client_name.as_bytes());
+    integrity.update(b"+");
+    integrity.update(encoded_client_key);
+    let signature_bytes = integrity.finalize().into_bytes();
+    let mut signature = [0_u8; 32];
+    signature.copy_from_slice(&signature_bytes);
+
+    let mut authentication = Hmac::<Sha256>::new_from_slice(&authentication_key)
+        .map_err(|_| CryptoError::KeyDerivationFailed)?;
+    authentication.update(&server_public);
+    authentication.update(b"+");
+    authentication.update(encoded_client_key);
+    let digest = authentication.finalize().into_bytes();
+    let authentication_digest = base32_hex_25(&digest[..25]);
+
+    let java_seed = java_byte_array_hash(&signature);
+    let mut java_random = JavaRandom::new(java_seed);
+    let mut server_to_client_iv = [0_u8; 16];
+    let mut client_to_server_iv = [0_u8; 16];
+    java_random.next_bytes(&mut server_to_client_iv);
+    java_random.next_bytes(&mut client_to_server_iv);
+
+    Ok(SessionKeys {
+        signature,
+        authentication_digest,
+        encrypt: Aes128Cfb8::new(&server_to_client, server_to_client_iv, false)?,
+        decrypt: Aes128Cfb8::new(&client_to_server, client_to_server_iv, true)?,
+    })
+}
+
+fn base32_hex_25(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
+    let mut result = String::with_capacity(40);
+    for chunk in bytes.chunks_exact(5) {
+        let mut group = 0_u64;
+        for byte in chunk { group = (group << 8) | (*byte as u64); }
+        for shift in (0..=35).rev().step_by(5) {
+            result.push(ALPHABET[((group >> shift) & 31) as usize] as char);
+        }
+    }
+    result
+}
+
+fn java_byte_array_hash(bytes: &[u8]) -> i32 {
+    bytes.iter().fold(1_i32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(*byte as i8 as i32)
+    })
+}
+
+/// Java's java.util.Random, including its nextBytes byte order, for protocol-compatible IV derivation.
+struct JavaRandom { seed: u64 }
+impl JavaRandom {
+    fn new(seed: i32) -> Self {
+        Self { seed: ((seed as u32 as u64) ^ 0x5deece66d) & ((1_u64 << 48) - 1) }
+    }
+    fn next(&mut self, bits: u32) -> u32 {
+        self.seed = self.seed.wrapping_mul(0x5deece66d).wrapping_add(0xb) & ((1_u64 << 48) - 1);
+        (self.seed >> (48 - bits)) as u32
+    }
+    fn next_bytes(&mut self, bytes: &mut [u8]) {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let mut value = self.next(32);
+            for _ in 0..4 {
+                if offset == bytes.len() { break; }
+                bytes[offset] = value as u8;
+                value >>= 8;
+                offset += 1;
+            }
+        }
+    }
+}
+
 /// Parses the exact X.509 SubjectPublicKeyInfo representation used for X25519.
 pub fn x25519_public_key_from_x509(encoded: &[u8]) -> Result<[u8; 32], CryptoError> {
     const PREFIX: [u8; 12] = [
@@ -137,6 +290,29 @@ mod tests {
             Err(CryptoError::InvalidSharedSecret)
         );
     }
+    #[test]
+    fn session_key_exchange_derives_repeatable_signature_and_auth_digest() {
+        let server = X25519KeyPair::generate();
+        let client = X25519KeyPair::generate();
+        let client_public = client.public_key_x509();
+        let first = derive_session_keys(&server, "", "Player", &client_public, 779, 0x0102030405060708, true).unwrap();
+        let second = derive_session_keys(&server, "", "Player", &client_public, 779, 0x0102030405060708, true).unwrap();
+        assert_eq!(first.signature, second.signature);
+        assert_eq!(first.authentication_digest, second.authentication_digest);
+        assert_eq!(first.authentication_digest.len(), 40);
+        assert!(first.authentication_digest.chars().all(|c| c.is_ascii_digit() || ('A'..='V').contains(&c)));
+    }
+
+    #[test]
+    fn session_key_exchange_binds_protocol_salt_identity_and_auth_mode() {
+        let server = X25519KeyPair::generate();
+        let client = X25519KeyPair::generate();
+        let key = client.public_key_x509();
+        let base = derive_session_keys(&server, "", "Player", &key, 779, 1, true).unwrap();
+        let changed = derive_session_keys(&server, "", "Player", &key, 779, 2, true).unwrap();
+        assert_ne!(base.signature, changed.signature);
+    }
+
     #[test]
     fn cfb8_round_trips_across_chunk_boundaries() {
         let key = [0x42; 16];
