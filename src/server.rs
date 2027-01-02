@@ -828,6 +828,7 @@ fn patch_player_teleport_packet(
     }
     let mut source = PacketBuffer::from_bytes(body.to_vec());
     let _template_id = source.read_varint().map_err(codec_io_error)?;
+    let payload_start = source.read_index();
     let x = source.read_f64().map_err(codec_io_error)?;
     let y = source.read_f64().map_err(codec_io_error)?;
     let z = source.read_f64().map_err(codec_io_error)?;
@@ -843,7 +844,7 @@ fn patch_player_teleport_packet(
     let position = crate::coordinate::Pos::new(x, y, z, yaw, pitch);
     let mut patched = PacketBuffer::new();
     patched.write_varint(teleport_id);
-    patched.write_bytes(&body[source.read_index()..]);
+    patched.write_bytes(&body[payload_start..]);
     Ok((patched.as_bytes().to_vec(), position))
 }
 
@@ -1594,5 +1595,44 @@ mod tests {
             .expect("frame reader")
             .expect_err("frame must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }    
+    #[test]
+    fn initial_teleport_patch_preserves_the_full_26_4_1_payload() {
+        let mut template = PacketBuffer::new();
+        template.write_varint(5);
+        template.write_f64(0.5);
+        template.write_f64(65.0);
+        template.write_f64(0.5);
+        template.write_f64(0.0);
+        template.write_f64(0.0);
+        template.write_f64(0.0);
+        template.write_f32(90.0);
+        template.write_f32(15.0);
+        template.write_i32(0);
+        let original = template.as_bytes().to_vec();
+
+        let (patched, spawn) = patch_player_teleport_packet(&original, 77)
+            .expect("patch teleport ID");
+        let mut decoded = PacketBuffer::from_bytes(patched);
+        assert_eq!(decoded.read_varint().unwrap(), 77);
+        assert_eq!(decoded.read_f64().unwrap(), 0.5);
+        assert_eq!(decoded.read_f64().unwrap(), 65.0);
+        assert_eq!(decoded.read_f64().unwrap(), 0.5);
+        assert_eq!(decoded.read_f64().unwrap(), 0.0);
+        assert_eq!(decoded.read_f64().unwrap(), 0.0);
+        assert_eq!(decoded.read_f64().unwrap(), 0.0);
+        assert_eq!(decoded.read_f32().unwrap(), 90.0);
+        assert_eq!(decoded.read_f32().unwrap(), 15.0);
+        assert_eq!(decoded.read_i32().unwrap(), 0);
+        assert_eq!(decoded.remaining(), 0);
+        assert_eq!(spawn, crate::coordinate::Pos::new(0.5, 65.0, 0.5, 90.0, 15.0));
+
+        let mut malformed = original;
+        malformed.push(0);
+        assert_eq!(
+            patch_player_teleport_packet(&malformed, 77).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
+
 }
