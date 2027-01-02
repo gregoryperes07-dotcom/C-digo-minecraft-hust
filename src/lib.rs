@@ -16,6 +16,8 @@ pub mod coord_conversion;
 pub mod coordinate;
 /// Minecraft protocol states and packet serialization primitives.
 pub mod network;
+/// Strict player movement codecs and per-connection Play state.
+pub mod player;
 /// Packet transport, framing, compression, encryption and state registries.
 pub mod protocol;
 /// Basic TCP server and protocol status/ping implementation.

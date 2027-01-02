@@ -21,6 +21,9 @@ use crate::auth::{
 };
 use crate::bootstrap::BootstrapAssets;
 use crate::network::PacketBuffer;
+use crate::player::{
+    decode_chunk_batch_received, decode_movement_packet, decode_teleport_confirm, PlayerPlayState,
+};
 #[cfg(test)]
 use crate::protocol::FrameIo;
 use crate::protocol::{
@@ -256,6 +259,7 @@ enum LoginPhase {
     AwaitingConfiguration,
     AwaitingKnownPacks,
     AwaitingFinishConfiguration,
+    AwaitingPlayTeleportConfirm,
     Playing,
     Closed,
 }
@@ -274,6 +278,8 @@ fn handle_connection(
     let mut phase = LoginPhase::AwaitingHandshake;
     let mut login_protocol_version = None;
     let mut _registered_session: Option<SessionRegistrationGuard> = None;
+    let mut registered_player: Option<Arc<crate::auth::PlayerSession>> = None;
+    let mut play_state: Option<PlayerPlayState> = None;
 
     loop {
         let count = stream.read(&mut incoming)?;
@@ -404,7 +410,7 @@ fn handle_connection(
                         let profile =
                             AuthenticatedProfile::offline(login.username, login.profile_id)
                                 .map_err(auth_io_error)?;
-                        let guard = match register_session(&runtime.sessions, &profile) {
+                        let (guard, player) = match register_session(&runtime.sessions, &profile) {
                             Ok(guard) => guard,
                             Err(message) => {
                                 send_login_disconnect(&mut connection, stream, message)?;
@@ -412,6 +418,7 @@ fn handle_connection(
                             }
                         };
                         _registered_session = Some(guard);
+                        registered_player = Some(player);
                         send_login_success(&mut connection, stream, &profile)?;
                         phase = LoginPhase::AwaitingConfiguration;
                     }
@@ -502,14 +509,15 @@ fn handle_connection(
                         return Err(transport_io_error(error));
                     }
 
-                    let guard = match register_session(&runtime.sessions, &profile) {
-                        Ok(guard) => guard,
+                    let (guard, player) = match register_session(&runtime.sessions, &profile) {
+                        Ok(session) => session,
                         Err(message) => {
                             send_login_disconnect(&mut connection, stream, message)?;
                             return Ok(());
                         }
                     };
                     _registered_session = Some(guard);
+                    registered_player = Some(player);
                     send_login_success(&mut connection, stream, &profile)?;
                     phase = LoginPhase::AwaitingConfiguration;
                 }
@@ -562,21 +570,94 @@ fn handle_connection(
                             "client finished configuration before registry transfer completed",
                         );
                     }
-                    send_play_bootstrap(
+                    let (teleport_id, spawn_position) = send_play_bootstrap(
                         &mut connection,
                         stream,
                         &runtime.bootstrap,
                         runtime.online_mode,
                         &runtime.next_entity_id,
                     )?;
+                    if let Some(player) = registered_player.as_ref() {
+                        player
+                            .update_position(spawn_position)
+                            .map_err(auth_io_error)?;
+                    }
+                    play_state = Some(
+                        PlayerPlayState::new(spawn_position, teleport_id)
+                            .map_err(codec_io_error)?,
+                    );
                     stream.set_read_timeout(None)?;
+                    phase = LoginPhase::AwaitingPlayTeleportConfirm;
+                }
+                "ClientTeleportConfirmPacket" => {
+                    if !matches!(&phase, LoginPhase::AwaitingPlayTeleportConfirm) {
+                        return invalid_data(
+                            "teleport confirmation arrived without a pending initial teleport",
+                        );
+                    }
+                    let (teleport_id, reported_position) =
+                        decode_teleport_confirm(&packet.body).map_err(codec_io_error)?;
+                    let state = play_state.as_mut().ok_or_else(|| {
+                        io::Error::other(
+                            "player Play state is missing during teleport confirmation",
+                        )
+                    })?;
+                    let position = state
+                        .confirm_teleport(teleport_id, reported_position)
+                        .map_err(codec_io_error)?;
+                    if let Some(player) = registered_player.as_ref() {
+                        player.update_position(position).map_err(auth_io_error)?;
+                    }
                     phase = LoginPhase::Playing;
+                }
+                "ClientPlayerPositionPacket"
+                | "ClientPlayerPositionAndRotationPacket"
+                | "ClientPlayerRotationPacket"
+                | "ClientPlayerPositionStatusPacket" => {
+                    if !matches!(&phase, LoginPhase::Playing) {
+                        return invalid_data(
+                            "player movement arrived before initial teleport confirmation",
+                        );
+                    }
+                    let update = decode_movement_packet(&packet.descriptor.name, &packet.body)
+                        .map_err(codec_io_error)?;
+                    let state = play_state.as_mut().ok_or_else(|| {
+                        io::Error::other("player Play state is missing during movement")
+                    })?;
+                    let position = state.apply_movement(update).map_err(codec_io_error)?;
+                    if let Some(player) = registered_player.as_ref() {
+                        player.update_position(position).map_err(auth_io_error)?;
+                    }
+                }
+                "ClientPlayerLoadedPacket" => {
+                    if !matches!(
+                        &phase,
+                        LoginPhase::AwaitingPlayTeleportConfirm | LoginPhase::Playing
+                    ) {
+                        return invalid_data("player-loaded acknowledgement arrived outside Play");
+                    }
+                    let state = play_state.as_mut().ok_or_else(|| {
+                        io::Error::other(
+                            "player Play state is missing during loaded acknowledgement",
+                        )
+                    })?;
+                    state.mark_loaded(&packet.body).map_err(codec_io_error)?;
+                }
+                "ClientChunkBatchReceivedPacket" => {
+                    if !matches!(&phase, LoginPhase::Playing) {
+                        return invalid_data(
+                            "chunk batch acknowledgement arrived before teleport confirmation",
+                        );
+                    }
+                    let _target_chunks_per_tick =
+                        decode_chunk_batch_received(&packet.body).map_err(codec_io_error)?;
                 }
                 "ClientSettingsPacket" | "ClientPluginMessagePacket" => {
                     if !matches!(
                         &phase,
                         LoginPhase::AwaitingKnownPacks
                             | LoginPhase::AwaitingFinishConfiguration
+                            | LoginPhase::AwaitingPlayTeleportConfirm
                             | LoginPhase::Playing
                     ) {
                         return invalid_data(
@@ -584,9 +665,12 @@ fn handle_connection(
                         );
                     }
                 }
-                _ if matches!(&phase, LoginPhase::Playing) => {
-                    // Packet IDs and frame bounds have already been validated by ProtocolConnection.
-                    // Gameplay handlers (movement, chat, inventory, entities) are the next milestone.
+                _ if matches!(
+                    &phase,
+                    LoginPhase::Playing | LoginPhase::AwaitingPlayTeleportConfirm
+                ) =>
+                {
+                    // Other registered Play packet schemas are reserved for later modules.
                 }
                 _ => {
                     return invalid_data("packet is not supported by the current server milestone");
@@ -646,12 +730,14 @@ fn send_play_bootstrap(
     assets: &BootstrapAssets,
     online_mode: bool,
     next_entity_id: &AtomicU32,
-) -> io::Result<()> {
+) -> io::Result<(i32, crate::coordinate::Pos)> {
     let next_id = next_entity_id
         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             (current > 0 && current < i32::MAX as u32).then_some(current + 1)
         })
         .map_err(|_| io::Error::other("entity ID space is exhausted"))?;
+    let teleport_id = next_id as i32;
+    let mut spawn_position = None;
     let join_name = if online_mode {
         "JoinGamePacket"
     } else {
@@ -684,7 +770,13 @@ fn send_play_bootstrap(
                 "play bootstrap template is missing",
             )
         })?;
-        write_named_packet(connection, stream, name, body)?;
+        if name == "PlayerPositionAndLookPacket" {
+            let (patched, position) = patch_player_teleport_packet(body, teleport_id)?;
+            write_named_packet(connection, stream, name, &patched)?;
+            spawn_position = Some(position);
+        } else {
+            write_named_packet(connection, stream, name, body)?;
+        }
     }
 
     let chunk_template = assets
@@ -717,14 +809,50 @@ fn send_play_bootstrap(
         stream,
         "ChunkBatchFinishedPacket",
         batch_finished,
-    )
+    )?;
+    let spawn = spawn_position.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "initial player teleport template is missing",
+        )
+    })?;
+    Ok((teleport_id, spawn))
+}
+
+fn patch_player_teleport_packet(
+    body: &[u8],
+    teleport_id: i32,
+) -> io::Result<(Vec<u8>, crate::coordinate::Pos)> {
+    if teleport_id <= 0 {
+        return invalid_data("initial teleport ID must be positive");
+    }
+    let mut source = PacketBuffer::from_bytes(body.to_vec());
+    let _template_id = source.read_varint().map_err(codec_io_error)?;
+    let payload_start = source.read_index();
+    let x = source.read_f64().map_err(codec_io_error)?;
+    let y = source.read_f64().map_err(codec_io_error)?;
+    let z = source.read_f64().map_err(codec_io_error)?;
+    let _delta_x = source.read_f64().map_err(codec_io_error)?;
+    let _delta_y = source.read_f64().map_err(codec_io_error)?;
+    let _delta_z = source.read_f64().map_err(codec_io_error)?;
+    let yaw = source.read_f32().map_err(codec_io_error)?;
+    let pitch = source.read_f32().map_err(codec_io_error)?;
+    let _relative_flags = source.read_i32().map_err(codec_io_error)?;
+    if source.remaining() != 0 {
+        return invalid_data("initial player teleport template has trailing bytes");
+    }
+    let position = crate::coordinate::Pos::new(x, y, z, yaw, pitch);
+    let mut patched = PacketBuffer::new();
+    patched.write_varint(teleport_id);
+    patched.write_bytes(&body[payload_start..]);
+    Ok((patched.as_bytes().to_vec(), position))
 }
 
 fn register_session(
     sessions: &Arc<PlayerRegistry>,
     profile: &AuthenticatedProfile,
-) -> Result<SessionRegistrationGuard, &'static str> {
-    sessions
+) -> Result<(SessionRegistrationGuard, Arc<crate::auth::PlayerSession>), &'static str> {
+    let player = sessions
         .register(profile.clone())
         .map_err(|error| match error {
             AuthError::ServerFull => "The server is full.",
@@ -733,10 +861,8 @@ fn register_session(
             }
             _ => "Could not register player session.",
         })?;
-    Ok(SessionRegistrationGuard::new(
-        Arc::clone(sessions),
-        profile.uuid,
-    ))
+    let guard = SessionRegistrationGuard::new(Arc::clone(sessions), profile.uuid);
+    Ok((guard, player))
 }
 
 fn send_login_success(
@@ -1100,12 +1226,30 @@ mod tests {
             "UpdateViewPositionPacket",
             "ChunkBatchStartPacket",
         ];
+        let mut initial_teleport = None;
         for name in initial_play_packets {
             let (packet_id, body) = read_packet(&mut client).expect("read play bootstrap packet");
             assert_eq!(packet_id, expected_id(name), "wrong packet ID for {name}");
             if name == "JoinGamePacket" {
                 let mut join = PacketBuffer::from_bytes(body);
                 assert_eq!(join.read_i32().unwrap(), 1, "entity ID is assigned");
+            } else if name == "PlayerPositionAndLookPacket" {
+                let mut teleport = PacketBuffer::from_bytes(body);
+                let teleport_id = teleport.read_varint().unwrap();
+                let x = teleport.read_f64().unwrap();
+                let y = teleport.read_f64().unwrap();
+                let z = teleport.read_f64().unwrap();
+                let _delta_x = teleport.read_f64().unwrap();
+                let _delta_y = teleport.read_f64().unwrap();
+                let _delta_z = teleport.read_f64().unwrap();
+                let yaw = teleport.read_f32().unwrap();
+                let pitch = teleport.read_f32().unwrap();
+                let _relative_flags = teleport.read_i32().unwrap();
+                assert_eq!(teleport.remaining(), 0, "teleport template schema is exact");
+                initial_teleport = Some((
+                    teleport_id,
+                    crate::coordinate::Pos::new(x, y, z, yaw, pitch),
+                ));
             }
         }
 
@@ -1132,6 +1276,52 @@ mod tests {
         let mut batch = PacketBuffer::from_bytes(batch_body);
         assert_eq!(batch.read_varint().unwrap(), 49);
         assert_eq!(batch.remaining(), 0);
+
+        // The 26.4.1 client confirms the exact teleport ID and its reported POS.
+        let (teleport_id, spawn) = initial_teleport.expect("initial teleport packet was sent");
+        let mut teleport_ack = PacketBuffer::new();
+        teleport_ack.write_varint(teleport_id);
+        teleport_ack.write_f64(spawn.point.x);
+        teleport_ack.write_f64(spawn.point.y);
+        teleport_ack.write_f64(spawn.point.z);
+        teleport_ack.write_f32(spawn.yaw);
+        teleport_ack.write_f32(spawn.pitch);
+        let clientbound_id = |name: &str| {
+            registry
+                .by_name(ConnectionState::Play, PacketDirection::Serverbound, name)
+                .expect("known serverbound Play packet ID")
+        };
+        send_packet(
+            &mut client,
+            clientbound_id("ClientTeleportConfirmPacket"),
+            teleport_ack.as_bytes(),
+        )
+        .expect("send initial teleport confirmation");
+
+        let mut movement = PacketBuffer::new();
+        movement.write_f64(spawn.point.x + 1.0);
+        movement.write_f64(spawn.point.y);
+        movement.write_f64(spawn.point.z);
+        movement.write_f32(30.0);
+        movement.write_f32(10.0);
+        movement.write_u8(1);
+        send_packet(
+            &mut client,
+            clientbound_id("ClientPlayerPositionAndRotationPacket"),
+            movement.as_bytes(),
+        )
+        .expect("send validated player movement");
+
+        send_packet(&mut client, clientbound_id("ClientPlayerLoadedPacket"), &[])
+            .expect("send player-loaded acknowledgement");
+        let mut batch_feedback = PacketBuffer::new();
+        batch_feedback.write_f32(7.0);
+        send_packet(
+            &mut client,
+            clientbound_id("ClientChunkBatchReceivedPacket"),
+            batch_feedback.as_bytes(),
+        )
+        .expect("send chunk-batch feedback");
 
         drop(client);
         worker.join().expect("server worker");
@@ -1405,5 +1595,48 @@ mod tests {
             .expect("frame reader")
             .expect_err("frame must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+    #[test]
+    fn initial_teleport_patch_preserves_the_full_26_4_1_payload() {
+        let mut template = PacketBuffer::new();
+        template.write_varint(5);
+        template.write_f64(0.5);
+        template.write_f64(65.0);
+        template.write_f64(0.5);
+        template.write_f64(0.0);
+        template.write_f64(0.0);
+        template.write_f64(0.0);
+        template.write_f32(90.0);
+        template.write_f32(15.0);
+        template.write_i32(0);
+        let original = template.as_bytes().to_vec();
+
+        let (patched, spawn) =
+            patch_player_teleport_packet(&original, 77).expect("patch teleport ID");
+        let mut decoded = PacketBuffer::from_bytes(patched);
+        assert_eq!(decoded.read_varint().unwrap(), 77);
+        assert_eq!(decoded.read_f64().unwrap(), 0.5);
+        assert_eq!(decoded.read_f64().unwrap(), 65.0);
+        assert_eq!(decoded.read_f64().unwrap(), 0.5);
+        assert_eq!(decoded.read_f64().unwrap(), 0.0);
+        assert_eq!(decoded.read_f64().unwrap(), 0.0);
+        assert_eq!(decoded.read_f64().unwrap(), 0.0);
+        assert_eq!(decoded.read_f32().unwrap(), 90.0);
+        assert_eq!(decoded.read_f32().unwrap(), 15.0);
+        assert_eq!(decoded.read_i32().unwrap(), 0);
+        assert_eq!(decoded.remaining(), 0);
+        assert_eq!(
+            spawn,
+            crate::coordinate::Pos::new(0.5, 65.0, 0.5, 90.0, 15.0)
+        );
+
+        let mut malformed = original;
+        malformed.push(0);
+        assert_eq!(
+            patch_player_teleport_packet(&malformed, 77)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 }
