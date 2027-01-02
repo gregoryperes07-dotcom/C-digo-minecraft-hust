@@ -509,8 +509,8 @@ fn handle_connection(
                         return Err(transport_io_error(error));
                     }
 
-                    let guard = match register_session(&runtime.sessions, &profile) {
-                        Ok(guard) => guard,
+                    let (guard, player) = match register_session(&runtime.sessions, &profile) {
+                        Ok(session) => session,
                         Err(message) => {
                             send_login_disconnect(&mut connection, stream, message)?;
                             return Ok(());
