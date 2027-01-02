@@ -1245,7 +1245,10 @@ mod tests {
                 let pitch = teleport.read_f32().unwrap();
                 let _relative_flags = teleport.read_i32().unwrap();
                 assert_eq!(teleport.remaining(), 0, "teleport template schema is exact");
-                initial_teleport = Some((teleport_id, crate::coordinate::Pos::new(x, y, z, yaw, pitch)));
+                initial_teleport = Some((
+                    teleport_id,
+                    crate::coordinate::Pos::new(x, y, z, yaw, pitch),
+                ));
             }
         }
 
@@ -1287,8 +1290,12 @@ mod tests {
                 .by_name(ConnectionState::Play, PacketDirection::Serverbound, name)
                 .expect("known serverbound Play packet ID")
         };
-        send_packet(&mut client, clientbound_id("ClientTeleportConfirmPacket"), teleport_ack.as_bytes())
-            .expect("send initial teleport confirmation");
+        send_packet(
+            &mut client,
+            clientbound_id("ClientTeleportConfirmPacket"),
+            teleport_ack.as_bytes(),
+        )
+        .expect("send initial teleport confirmation");
 
         let mut movement = PacketBuffer::new();
         movement.write_f64(spawn.point.x + 1.0);
@@ -1297,15 +1304,23 @@ mod tests {
         movement.write_f32(30.0);
         movement.write_f32(10.0);
         movement.write_u8(1);
-        send_packet(&mut client, clientbound_id("ClientPlayerPositionAndRotationPacket"), movement.as_bytes())
-            .expect("send validated player movement");
+        send_packet(
+            &mut client,
+            clientbound_id("ClientPlayerPositionAndRotationPacket"),
+            movement.as_bytes(),
+        )
+        .expect("send validated player movement");
 
         send_packet(&mut client, clientbound_id("ClientPlayerLoadedPacket"), &[])
             .expect("send player-loaded acknowledgement");
         let mut batch_feedback = PacketBuffer::new();
         batch_feedback.write_f32(7.0);
-        send_packet(&mut client, clientbound_id("ClientChunkBatchReceivedPacket"), batch_feedback.as_bytes())
-            .expect("send chunk-batch feedback");
+        send_packet(
+            &mut client,
+            clientbound_id("ClientChunkBatchReceivedPacket"),
+            batch_feedback.as_bytes(),
+        )
+        .expect("send chunk-batch feedback");
 
         drop(client);
         worker.join().expect("server worker");
