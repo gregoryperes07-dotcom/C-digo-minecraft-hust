@@ -1595,7 +1595,7 @@ mod tests {
             .expect("frame reader")
             .expect_err("frame must be rejected");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    }    
+    }
     #[test]
     fn initial_teleport_patch_preserves_the_full_26_4_1_payload() {
         let mut template = PacketBuffer::new();
@@ -1611,8 +1611,8 @@ mod tests {
         template.write_i32(0);
         let original = template.as_bytes().to_vec();
 
-        let (patched, spawn) = patch_player_teleport_packet(&original, 77)
-            .expect("patch teleport ID");
+        let (patched, spawn) =
+            patch_player_teleport_packet(&original, 77).expect("patch teleport ID");
         let mut decoded = PacketBuffer::from_bytes(patched);
         assert_eq!(decoded.read_varint().unwrap(), 77);
         assert_eq!(decoded.read_f64().unwrap(), 0.5);
@@ -1625,14 +1625,18 @@ mod tests {
         assert_eq!(decoded.read_f32().unwrap(), 15.0);
         assert_eq!(decoded.read_i32().unwrap(), 0);
         assert_eq!(decoded.remaining(), 0);
-        assert_eq!(spawn, crate::coordinate::Pos::new(0.5, 65.0, 0.5, 90.0, 15.0));
+        assert_eq!(
+            spawn,
+            crate::coordinate::Pos::new(0.5, 65.0, 0.5, 90.0, 15.0)
+        );
 
         let mut malformed = original;
         malformed.push(0);
         assert_eq!(
-            patch_player_teleport_packet(&malformed, 77).unwrap_err().kind(),
+            patch_player_teleport_packet(&malformed, 77)
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidData
         );
     }
-
 }
