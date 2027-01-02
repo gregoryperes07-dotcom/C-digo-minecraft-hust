@@ -1225,12 +1225,27 @@ mod tests {
             "UpdateViewPositionPacket",
             "ChunkBatchStartPacket",
         ];
+        let mut initial_teleport = None;
         for name in initial_play_packets {
             let (packet_id, body) = read_packet(&mut client).expect("read play bootstrap packet");
             assert_eq!(packet_id, expected_id(name), "wrong packet ID for {name}");
             if name == "JoinGamePacket" {
                 let mut join = PacketBuffer::from_bytes(body);
                 assert_eq!(join.read_i32().unwrap(), 1, "entity ID is assigned");
+            } else if name == "PlayerPositionAndLookPacket" {
+                let mut teleport = PacketBuffer::from_bytes(body);
+                let teleport_id = teleport.read_varint().unwrap();
+                let x = teleport.read_f64().unwrap();
+                let y = teleport.read_f64().unwrap();
+                let z = teleport.read_f64().unwrap();
+                let _delta_x = teleport.read_f64().unwrap();
+                let _delta_y = teleport.read_f64().unwrap();
+                let _delta_z = teleport.read_f64().unwrap();
+                let yaw = teleport.read_f32().unwrap();
+                let pitch = teleport.read_f32().unwrap();
+                let _relative_flags = teleport.read_i32().unwrap();
+                assert_eq!(teleport.remaining(), 0, "teleport template schema is exact");
+                initial_teleport = Some((teleport_id, crate::coordinate::Pos::new(x, y, z, yaw, pitch)));
             }
         }
 
@@ -1257,6 +1272,40 @@ mod tests {
         let mut batch = PacketBuffer::from_bytes(batch_body);
         assert_eq!(batch.read_varint().unwrap(), 49);
         assert_eq!(batch.remaining(), 0);
+
+        // The 26.4.1 client confirms the exact teleport ID and its reported POS.
+        let (teleport_id, spawn) = initial_teleport.expect("initial teleport packet was sent");
+        let mut teleport_ack = PacketBuffer::new();
+        teleport_ack.write_varint(teleport_id);
+        teleport_ack.write_f64(spawn.point.x);
+        teleport_ack.write_f64(spawn.point.y);
+        teleport_ack.write_f64(spawn.point.z);
+        teleport_ack.write_f32(spawn.yaw);
+        teleport_ack.write_f32(spawn.pitch);
+        let clientbound_id = |name: &str| {
+            registry
+                .by_name(ConnectionState::Play, PacketDirection::Serverbound, name)
+                .expect("known serverbound Play packet ID")
+        };
+        send_packet(&mut client, clientbound_id("ClientTeleportConfirmPacket"), teleport_ack.as_bytes())
+            .expect("send initial teleport confirmation");
+
+        let mut movement = PacketBuffer::new();
+        movement.write_f64(spawn.point.x + 1.0);
+        movement.write_f64(spawn.point.y);
+        movement.write_f64(spawn.point.z);
+        movement.write_f32(30.0);
+        movement.write_f32(10.0);
+        movement.write_u8(1);
+        send_packet(&mut client, clientbound_id("ClientPlayerPositionAndRotationPacket"), movement.as_bytes())
+            .expect("send validated player movement");
+
+        send_packet(&mut client, clientbound_id("ClientPlayerLoadedPacket"), &[])
+            .expect("send player-loaded acknowledgement");
+        let mut batch_feedback = PacketBuffer::new();
+        batch_feedback.write_f32(7.0);
+        send_packet(&mut client, clientbound_id("ClientChunkBatchReceivedPacket"), batch_feedback.as_bytes())
+            .expect("send chunk-batch feedback");
 
         drop(client);
         worker.join().expect("server worker");
