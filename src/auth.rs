@@ -5,6 +5,7 @@
 //! state-machine tests. The listener must only promote a connection after this
 //! module returns a validated profile.
 
+use crate::coordinate::Pos;
 use crate::protocol::{ProfileProperty, SessionKeys};
 use reqwest::blocking::Client;
 use reqwest::StatusCode;
@@ -50,6 +51,8 @@ pub enum AuthError {
     DuplicateUsername,
     /// A player registry lock was poisoned by a panicking thread.
     RegistryPoisoned,
+    /// A player runtime-state lock was poisoned by a panicking thread.
+    SessionStatePoisoned,
     /// The HTTP client could not be constructed.
     ClientConfiguration(String),
     /// The HTTP request failed before a valid response was received.
@@ -370,6 +373,7 @@ struct RegistryState {
 pub struct PlayerSession {
     profile: AuthenticatedProfile,
     connected_at: Instant,
+    position: RwLock<Pos>,
 }
 
 impl PlayerSession {
@@ -381,6 +385,17 @@ impl PlayerSession {
     /// Returns when this session was registered on this process.
     pub fn connected_at(&self) -> Instant {
         self.connected_at
+    }
+
+    /// Returns the last accepted server-side position.
+    pub fn position(&self) -> Result<Pos, AuthError> {
+        self.position.read().map(|position| *position).map_err(|_| AuthError::SessionStatePoisoned)
+    }
+
+    /// Updates the last accepted server-side position.
+    pub fn update_position(&self, position: Pos) -> Result<(), AuthError> {
+        *self.position.write().map_err(|_| AuthError::SessionStatePoisoned)? = position;
+        Ok(())
     }
 }
 
@@ -424,6 +439,7 @@ impl PlayerRegistry {
         let session = Arc::new(PlayerSession {
             profile,
             connected_at: Instant::now(),
+            position: RwLock::new(Pos::ZERO),
         });
         state.by_name.insert(normalized_name, session.profile.uuid);
         state

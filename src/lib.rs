@@ -18,6 +18,8 @@ pub mod coordinate;
 pub mod network;
 /// Packet transport, framing, compression, encryption and state registries.
 pub mod protocol;
+/// Strict player movement codecs and per-connection Play state.
+pub mod player;
 /// Basic TCP server and protocol status/ping implementation.
 pub mod server;
 /// World/chunk addressing primitives.
