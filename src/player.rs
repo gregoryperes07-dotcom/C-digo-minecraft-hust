@@ -31,7 +31,12 @@ pub enum PlayerError {
     /// A teleport acknowledgement arrived without a pending teleport.
     NoPendingTeleport,
     /// The acknowledgement used a different teleport ID.
-    TeleportIdMismatch { expected: i32, received: i32 },
+    TeleportIdMismatch {
+        /// Teleport ID issued by the server.
+        expected: i32,
+        /// Teleport ID acknowledged by the client.
+        received: i32,
+    },
     /// Acknowledgement position differed too far from the server's target.
     TeleportPositionMismatch,
     /// Movement arrived before the initial teleport was confirmed.
@@ -96,19 +101,32 @@ impl MovementFlags {
 pub enum MovementUpdate {
     /// Three f64 coordinates and one flags byte.
     Position {
+        /// Absolute position reported by the client.
         position: Vec3,
+        /// Ground and horizontal-collision state reported by the client.
         flags: MovementFlags,
     },
     /// Three f64 coordinates, two f32 angles and one flags byte.
-    PositionAndRotation { position: Pos, flags: MovementFlags },
+    PositionAndRotation {
+        /// Absolute position and view angles reported by the client.
+        position: Pos,
+        /// Ground and horizontal-collision state reported by the client.
+        flags: MovementFlags,
+    },
     /// Two f32 angles and one flags byte.
     Rotation {
+        /// Horizontal view angle in degrees.
         yaw: f32,
+        /// Vertical view angle in degrees.
         pitch: f32,
+        /// Ground and horizontal-collision state reported by the client.
         flags: MovementFlags,
     },
     /// One flags byte only.
-    Status { flags: MovementFlags },
+    Status {
+        /// Ground and horizontal-collision state reported by the client.
+        flags: MovementFlags,
+    },
 }
 
 /// Validates finite, bounded coordinates and normalizes finite yaw/pitch values.
