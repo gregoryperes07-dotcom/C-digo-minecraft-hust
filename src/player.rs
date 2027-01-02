@@ -130,7 +130,9 @@ pub fn validate_position(position: Pos) -> Result<Pos, PlayerError> {
     Ok(Pos::new(p.x, p.y, p.z, position.yaw, position.pitch))
 }
 fn read_vec3(b: &mut PacketBuffer) -> Result<Vec3, PlayerError> {
-    Ok(Vec3::new(b.read_f64()?, b.read_f64()?, b.read_f64()?))
+    let position = Vec3::new(b.read_f64()?, b.read_f64()?, b.read_f64()?);
+    validate_position(Pos::new(position.x, position.y, position.z, 0.0, 0.0))?;
+    Ok(position)
 }
 fn read_pos(b: &mut PacketBuffer) -> Result<Pos, PlayerError> {
     let p = read_vec3(b)?;
@@ -276,32 +278,27 @@ impl PlayerPlayState {
         if self.pending_teleport_id.is_some() {
             return Err(PlayerError::MovementBeforeTeleportConfirmation);
         }
-        let next = match update {
-            MovementUpdate::Position { position, flags } => {
-                self.flags = flags;
+        let (next, flags) = match update {
+            MovementUpdate::Position { position, flags } => (
                 Pos::new(
                     position.x,
                     position.y,
                     position.z,
                     self.position.yaw,
                     self.position.pitch,
-                )
-            }
-            MovementUpdate::PositionAndRotation { position, flags } => {
-                self.flags = flags;
-                position
-            }
+                ),
+                flags,
+            ),
+            MovementUpdate::PositionAndRotation { position, flags } => (position, flags),
             MovementUpdate::Rotation { yaw, pitch, flags } => {
-                self.flags = flags;
-                self.position.with_view(yaw, pitch)
+                (self.position.with_view(yaw, pitch), flags)
             }
-            MovementUpdate::Status { flags } => {
-                self.flags = flags;
-                self.position
-            }
+            MovementUpdate::Status { flags } => (self.position, flags),
         };
-        self.position = validate_position(next)?;
-        Ok(self.position)
+        let next = validate_position(next)?;
+        self.position = next;
+        self.flags = flags;
+        Ok(next)
     }
 }
 
@@ -460,6 +457,27 @@ mod tests {
         assert_eq!(turned.point, moved.point);
         assert_eq!(turned.yaw, 90.0);
     }
+    #[test]
+    fn rejected_movement_does_not_mutate_position_or_flags() {
+        let spawn = Pos::new(0.5, 65.0, 0.5, 0.0, 0.0);
+        let mut state = PlayerPlayState::new(spawn, 12).unwrap();
+        state.confirm_teleport(12, spawn).unwrap();
+
+        let invalid = MovementUpdate::Position {
+            position: Vec3::new(f64::NAN, 66.0, 3.0),
+            flags: MovementFlags {
+                on_ground: true,
+                horizontal_collision: true,
+            },
+        };
+        assert_eq!(
+            state.apply_movement(invalid),
+            Err(PlayerError::InvalidPosition)
+        );
+        assert_eq!(state.position(), spawn);
+        assert_eq!(state.movement_flags(), MovementFlags::default());
+    }
+
     #[test]
     fn teleport_and_batch_ack_codecs_are_bounded() {
         let pos = Pos::new(0.5, 65.0, 0.5, 10.0, 5.0);
