@@ -389,12 +389,18 @@ impl PlayerSession {
 
     /// Returns the last accepted server-side position.
     pub fn position(&self) -> Result<Pos, AuthError> {
-        self.position.read().map(|position| *position).map_err(|_| AuthError::SessionStatePoisoned)
+        self.position
+            .read()
+            .map(|position| *position)
+            .map_err(|_| AuthError::SessionStatePoisoned)
     }
 
     /// Updates the last accepted server-side position.
     pub fn update_position(&self, position: Pos) -> Result<(), AuthError> {
-        *self.position.write().map_err(|_| AuthError::SessionStatePoisoned)? = position;
+        *self
+            .position
+            .write()
+            .map_err(|_| AuthError::SessionStatePoisoned)? = position;
         Ok(())
     }
 }

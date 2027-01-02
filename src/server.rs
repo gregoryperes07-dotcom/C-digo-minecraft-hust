@@ -21,7 +21,9 @@ use crate::auth::{
 };
 use crate::bootstrap::BootstrapAssets;
 use crate::network::PacketBuffer;
-use crate::player::{decode_chunk_batch_received, decode_movement_packet, decode_teleport_confirm, PlayerPlayState};
+use crate::player::{
+    decode_chunk_batch_received, decode_movement_packet, decode_teleport_confirm, PlayerPlayState,
+};
 #[cfg(test)]
 use crate::protocol::FrameIo;
 use crate::protocol::{
@@ -576,24 +578,33 @@ fn handle_connection(
                         &runtime.next_entity_id,
                     )?;
                     if let Some(player) = registered_player.as_ref() {
-                        player.update_position(spawn_position).map_err(auth_io_error)?;
+                        player
+                            .update_position(spawn_position)
+                            .map_err(auth_io_error)?;
                     }
                     play_state = Some(
-                        PlayerPlayState::new(spawn_position, teleport_id).map_err(codec_io_error)?,
+                        PlayerPlayState::new(spawn_position, teleport_id)
+                            .map_err(codec_io_error)?,
                     );
                     stream.set_read_timeout(None)?;
                     phase = LoginPhase::AwaitingPlayTeleportConfirm;
                 }
                 "ClientTeleportConfirmPacket" => {
                     if !matches!(&phase, LoginPhase::AwaitingPlayTeleportConfirm) {
-                        return invalid_data("teleport confirmation arrived without a pending initial teleport");
+                        return invalid_data(
+                            "teleport confirmation arrived without a pending initial teleport",
+                        );
                     }
                     let (teleport_id, reported_position) =
                         decode_teleport_confirm(&packet.body).map_err(codec_io_error)?;
                     let state = play_state.as_mut().ok_or_else(|| {
-                        io::Error::other("player Play state is missing during teleport confirmation")
+                        io::Error::other(
+                            "player Play state is missing during teleport confirmation",
+                        )
                     })?;
-                    let position = state.confirm_teleport(teleport_id, reported_position).map_err(codec_io_error)?;
+                    let position = state
+                        .confirm_teleport(teleport_id, reported_position)
+                        .map_err(codec_io_error)?;
                     if let Some(player) = registered_player.as_ref() {
                         player.update_position(position).map_err(auth_io_error)?;
                     }
@@ -604,7 +615,9 @@ fn handle_connection(
                 | "ClientPlayerRotationPacket"
                 | "ClientPlayerPositionStatusPacket" => {
                     if !matches!(&phase, LoginPhase::Playing) {
-                        return invalid_data("player movement arrived before initial teleport confirmation");
+                        return invalid_data(
+                            "player movement arrived before initial teleport confirmation",
+                        );
                     }
                     let update = decode_movement_packet(&packet.descriptor.name, &packet.body)
                         .map_err(codec_io_error)?;
@@ -617,17 +630,24 @@ fn handle_connection(
                     }
                 }
                 "ClientPlayerLoadedPacket" => {
-                    if !matches!(&phase, LoginPhase::AwaitingPlayTeleportConfirm | LoginPhase::Playing) {
+                    if !matches!(
+                        &phase,
+                        LoginPhase::AwaitingPlayTeleportConfirm | LoginPhase::Playing
+                    ) {
                         return invalid_data("player-loaded acknowledgement arrived outside Play");
                     }
                     let state = play_state.as_mut().ok_or_else(|| {
-                        io::Error::other("player Play state is missing during loaded acknowledgement")
+                        io::Error::other(
+                            "player Play state is missing during loaded acknowledgement",
+                        )
                     })?;
                     state.mark_loaded(&packet.body).map_err(codec_io_error)?;
                 }
                 "ClientChunkBatchReceivedPacket" => {
                     if !matches!(&phase, LoginPhase::Playing) {
-                        return invalid_data("chunk batch acknowledgement arrived before teleport confirmation");
+                        return invalid_data(
+                            "chunk batch acknowledgement arrived before teleport confirmation",
+                        );
                     }
                     let _target_chunks_per_tick =
                         decode_chunk_batch_received(&packet.body).map_err(codec_io_error)?;
@@ -645,7 +665,11 @@ fn handle_connection(
                         );
                     }
                 }
-                _ if matches!(&phase, LoginPhase::Playing | LoginPhase::AwaitingPlayTeleportConfirm) => {
+                _ if matches!(
+                    &phase,
+                    LoginPhase::Playing | LoginPhase::AwaitingPlayTeleportConfirm
+                ) =>
+                {
                     // Other registered Play packet schemas are reserved for later modules.
                 }
                 _ => {
@@ -787,7 +811,10 @@ fn send_play_bootstrap(
         batch_finished,
     )?;
     let spawn = spawn_position.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "initial player teleport template is missing")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "initial player teleport template is missing",
+        )
     })?;
     Ok((teleport_id, spawn))
 }
@@ -824,11 +851,15 @@ fn register_session(
     sessions: &Arc<PlayerRegistry>,
     profile: &AuthenticatedProfile,
 ) -> Result<(SessionRegistrationGuard, Arc<crate::auth::PlayerSession>), &'static str> {
-    let player = sessions.register(profile.clone()).map_err(|error| match error {
-        AuthError::ServerFull => "The server is full.",
-        AuthError::DuplicateUuid | AuthError::DuplicateUsername => "This player is already connected.",
-        _ => "Could not register player session.",
-    })?;
+    let player = sessions
+        .register(profile.clone())
+        .map_err(|error| match error {
+            AuthError::ServerFull => "The server is full.",
+            AuthError::DuplicateUuid | AuthError::DuplicateUsername => {
+                "This player is already connected."
+            }
+            _ => "Could not register player session.",
+        })?;
     let guard = SessionRegistrationGuard::new(Arc::clone(sessions), profile.uuid);
     Ok((guard, player))
 }
